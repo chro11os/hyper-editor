@@ -12,6 +12,7 @@ Newest first.
 - Known limits (`ponytail:`): installers are unsigned, so Gatekeeper and SmartScreen warn on first launch. Tab still inserts spaces, never a tab char.
 - Tests: Rust 115 (6 new in `settings::tests`). TS 60 (4 new: Tab width and Ctrl+, in keys, `applySettings`, view Tab with width 2). TDD: new tests failed against stubs first.
 - Verified: `bun tauri build` produces `hyper_0.1.0_x64_en-US.msi` (3.1 MiB) on Windows and the release exe launches. .deb and .dmg not built locally (CI only).
+- CI: `ci` green on all three OSes for `main` and `v0.1.0`; `release` built .deb, .dmg and .msi for `v0.1.0` into a draft release.
 
 ## 2026-11-26 (10)
 

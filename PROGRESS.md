@@ -8,7 +8,7 @@ Milestones for hyper. Each item is done only once its tests pass (see CLAUDE.md)
 - [x] Pinned toolchains, LF line endings
 - [x] Lint (Biome, tsc, rustfmt, clippy) and language servers
 - [x] CI matrix on macOS / Linux / Windows
-- [ ] Push to a remote and get CI green on all three OSes
+- [x] Push to a remote and get CI green on all three OSes
 
 ## M1: Text buffer (Rust) (done)
 
@@ -77,7 +77,7 @@ Tests
 - [x] Viewport math: visible range from scrollTop, pixel ↔ (line, col), gutter width from line count
 - [x] 100k-line buffer creates only about viewport + overscan row elements
 - [x] Dirty ● in tab and title: shows after an edit, clears after save and after undoing back to the save
-- [ ] Biome, tsc, clippy, rustfmt clean (done locally); CI green on all three OSes (not pushed yet)
+- [x] Biome, tsc, clippy, rustfmt clean; CI green on all three OSes
 
 ## M5: Workspace (done, needs a manual look)
 
@@ -90,10 +90,10 @@ Tests
 - [x] Highlight via tree-sitter: Rust, Python, TypeScript, TSX, JavaScript, Markdown (`syntax.rs`)
 - [x] Re-highlight only what's needed: edits update the tree incrementally (`Buffer::take_changes` → `Tree::edit` → reparse with the old tree), and only the lines on screen are queried and sent
 
-## M7: Release (done, first CI release pending)
+## M7: Release (done)
 
 - [x] App icon and name in place of the Tauri defaults (`src-tauri/icons/icon.svg` → `bun tauri icon`; identifier `dev.hyper.editor`)
-- [x] Release builds for macOS (.dmg, universal), Linux (.deb), Windows (.msi) from CI: `.github/workflows/release.yml` on a `v*` tag, uploads to a draft release. MSI verified locally; .deb and .dmg only build in CI. AppImage dropped (not asked for). Unsigned.
+- [x] Release builds for macOS (.dmg, universal), Linux (.deb), Windows (.msi) from CI: `.github/workflows/release.yml` on a `v*` tag, uploads to a draft release. All three built in CI for v0.1.0 (draft release). AppImage dropped (not asked for). Unsigned.
 - [x] Settings file (font, tab width, theme): `settings.json` in the app config dir, opened with Ctrl/Cmd+, and re-applied on save (`settings.rs`, `src/settings.ts`)
 
 ## Later (not planned yet)
