@@ -53,6 +53,10 @@ Rules:
 - Frontend tests use `bun test` (built in, no extra deps), named `*.test.ts` next to the file they test.
 - Don't commit with failing tests.
 
+## ARCHITECTURE.md
+
+Read it before changing a module. It lists each module's job and the invariants the tests protect. Update it when a module's responsibility or an invariant changes.
+
 ## PROGRESS.md and UPDATES.md
 
 - `PROGRESS.md`: milestones and checklist, looking forward. Work on the first unchecked item. Tick an item only when its tests pass.

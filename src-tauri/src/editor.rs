@@ -39,7 +39,8 @@ fn class(c: char) -> CharClass {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Motion {
     Left,
     Right,
@@ -172,18 +173,91 @@ impl Editor {
         self.delete_selection();
     }
 
-    // ponytail: after undo/redo the cursor is just clamped into the text, not moved
-    // to the edit. Have Buffer::undo return the edit position when that matters (M4).
+    /// Undo one step and put the cursor at the change.
     pub fn undo(&mut self) -> bool {
-        let done = self.buffer.undo();
-        self.set_cursor(self.sel.head);
-        done
+        let pos = self.buffer.undo();
+        pos.inspect(|&p| self.set_cursor(p)).is_some()
     }
 
     pub fn redo(&mut self) -> bool {
-        let done = self.buffer.redo();
+        let pos = self.buffer.redo();
+        pos.inspect(|&p| self.set_cursor(p)).is_some()
+    }
+
+    /// Char offset for (line, col), clamped into the text: a line past the end
+    /// means the last line, a column past the line's end means its end.
+    pub fn offset_at(&self, line: usize, col: usize) -> usize {
+        let line = line.min(self.buffer.line_count() - 1);
+        self.line_start(line) + col.min(self.line_len(line))
+    }
+
+    /// Moves the head to `offset` (clamped) and keeps the anchor: shift+click, drag.
+    pub fn extend_to(&mut self, offset: usize) {
+        self.goal_col = None;
+        self.move_to(offset.min(self.buffer.len_chars()), true);
+    }
+
+    /// Selects the next match after the selection (or the previous one before it),
+    /// wrapping around the document. False when there are no matches.
+    pub fn find_next(&mut self, query: &str, case_sensitive: bool, backwards: bool) -> bool {
+        let matches = self.buffer.find(query, case_sensitive);
+        let here = self.sel.range();
+        let found = if backwards {
+            matches
+                .iter()
+                .rev()
+                .find(|m| m.end <= here.start)
+                .or(matches.last())
+        } else {
+            matches
+                .iter()
+                .find(|m| m.start >= here.end)
+                .or(matches.first())
+        };
+        let Some(m) = found.cloned() else {
+            return false;
+        };
+        self.goal_col = None;
+        self.sel = Selection {
+            anchor: m.start,
+            head: m.end,
+        };
+        true
+    }
+
+    /// If the selection is a match, replaces it (one undo step). Then selects the next match.
+    /// Returns whether something was replaced.
+    pub fn replace_next(&mut self, query: &str, replacement: &str, case_sensitive: bool) -> bool {
+        let selected = self.sel.range();
+        let is_match =
+            !self.sel.is_empty() && self.buffer.find(query, case_sensitive).contains(&selected);
+        if is_match {
+            self.insert(replacement);
+        }
+        self.find_next(query, case_sensitive, false);
+        is_match
+    }
+
+    /// Replaces every match as one undo step. Returns how many were replaced.
+    pub fn replace_all(&mut self, query: &str, replacement: &str, case_sensitive: bool) -> usize {
+        let matches = self.buffer.find(query, case_sensitive);
+        self.buffer.begin_group();
+        // Back to front, so earlier offsets stay valid.
+        for m in matches.iter().rev() {
+            self.buffer
+                .delete(m.clone())
+                .expect("matches are in bounds");
+            self.buffer
+                .insert(m.start, replacement)
+                .expect("matches are in bounds");
+        }
+        self.buffer.end_group();
         self.set_cursor(self.sel.head);
-        done
+        matches.len()
+    }
+
+    pub fn take_changes(&mut self) -> Vec<crate::buffer::Change> {
+        self.buffer.take_changes()
     }
 
     fn move_to(&mut self, head: usize, extend: bool) {
@@ -201,7 +275,8 @@ impl Editor {
         self.set_cursor(range.start);
     }
 
-    fn line_col(&self, offset: usize) -> (usize, usize) {
+    /// (line, column) for a char offset.
+    pub fn line_col(&self, offset: usize) -> (usize, usize) {
         let line = self.buffer.char_to_line(offset).unwrap_or(0);
         (line, offset - self.line_start(line))
     }
@@ -548,5 +623,123 @@ mod tests {
         assert_eq!(head(&e), 0);
         assert!(e.redo());
         assert!(head(&e) <= e.buffer().len_chars());
+    }
+
+    #[test]
+    fn undo_moves_cursor_to_the_change() {
+        let mut e = at("one two three", 4);
+        e.insert("big ");
+        e.move_cursor(DocEnd, false);
+        assert!(e.undo());
+        assert_eq!(head(&e), 4);
+        e.move_cursor(DocStart, false);
+        assert!(e.redo());
+        assert_eq!(head(&e), 8);
+    }
+
+    #[test]
+    fn offset_at_clamps_line_and_column() {
+        let e = ed("ab\ncdef\ng");
+        assert_eq!(e.offset_at(1, 2), 5);
+        assert_eq!(e.offset_at(0, 99), 2, "past line end clamps to line end");
+        assert_eq!(e.offset_at(99, 0), 8, "past last line clamps to last line");
+        assert_eq!(e.offset_at(99, 99), 9);
+    }
+
+    #[test]
+    fn extend_to_keeps_anchor() {
+        let mut e = at("hello world", 2);
+        e.extend_to(7);
+        assert_eq!(e.selection(), Selection { anchor: 2, head: 7 });
+        e.extend_to(0);
+        assert_eq!(e.selection(), Selection { anchor: 2, head: 0 });
+        e.extend_to(99);
+        assert_eq!(e.selection().head, 11);
+    }
+
+    // --- find / replace ---
+
+    fn sel(e: &Editor) -> Range<usize> {
+        e.selection().range()
+    }
+
+    #[test]
+    fn find_next_selects_matches_and_wraps() {
+        //            0123456789012
+        let mut e = at("ab ab ab", 1);
+        assert!(e.find_next("ab", true, false));
+        assert_eq!(sel(&e), 3..5);
+        assert!(e.find_next("ab", true, false));
+        assert_eq!(sel(&e), 6..8);
+        assert!(e.find_next("ab", true, false));
+        assert_eq!(sel(&e), 0..2, "wraps to the start");
+    }
+
+    #[test]
+    fn find_next_from_an_empty_cursor_includes_a_match_at_the_cursor() {
+        let mut e = at("xab", 1);
+        assert!(e.find_next("ab", true, false));
+        assert_eq!(sel(&e), 1..3);
+    }
+
+    #[test]
+    fn find_backwards_and_wrap() {
+        let mut e = at("ab ab ab", 4);
+        assert!(e.find_next("ab", true, true));
+        assert_eq!(sel(&e), 0..2);
+        assert!(e.find_next("ab", true, true));
+        assert_eq!(sel(&e), 6..8, "wraps to the end");
+    }
+
+    #[test]
+    fn find_without_matches_keeps_selection() {
+        let mut e = at("abc", 1);
+        assert!(!e.find_next("zz", true, false));
+        assert_eq!(sel(&e), 1..1);
+    }
+
+    #[test]
+    fn find_case_insensitive() {
+        let mut e = ed("Foo foo");
+        assert!(e.find_next("FOO", false, false));
+        assert_eq!(sel(&e), 0..3);
+        assert!(e.find_next("FOO", false, false));
+        assert_eq!(sel(&e), 4..7);
+    }
+
+    #[test]
+    fn replace_next_replaces_only_a_selected_match() {
+        let mut e = ed("a-a-a");
+        assert!(!e.replace_next("a", "bb", true), "first press only finds");
+        assert_eq!(sel(&e), 0..1);
+        assert!(e.replace_next("a", "bb", true));
+        assert_eq!(e.buffer().text(), "bb-a-a");
+        assert_eq!(sel(&e), 3..4, "moves on to the next match");
+        assert!(e.undo());
+        assert_eq!(e.buffer().text(), "a-a-a");
+    }
+
+    #[test]
+    fn replace_all_is_one_undo_step() {
+        let mut e = ed("cat, Cat, cat");
+        assert_eq!(e.replace_all("cat", "dog", false), 3);
+        assert_eq!(e.buffer().text(), "dog, dog, dog");
+        assert!(e.head_in_bounds());
+        assert!(e.undo());
+        assert_eq!(e.buffer().text(), "cat, Cat, cat");
+        assert_eq!(e.replace_all("zzz", "y", true), 0);
+    }
+
+    #[test]
+    fn replace_all_with_text_containing_the_query() {
+        let mut e = ed("a a");
+        assert_eq!(e.replace_all("a", "aa", true), 2);
+        assert_eq!(e.buffer().text(), "aa aa");
+    }
+
+    impl Editor {
+        fn head_in_bounds(&self) -> bool {
+            self.sel.head <= self.buffer.len_chars() && self.sel.anchor <= self.buffer.len_chars()
+        }
     }
 }

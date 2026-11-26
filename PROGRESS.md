@@ -42,46 +42,53 @@ Code: `src-tauri/src/file.rs`.
 
 Full spec, including layout sizes, design tokens and keybindings: [docs/m4-editor-ui.md](docs/m4-editor-ui.md). Rust is the only source of truth for text, cursor, selection and dirty state; JS only renders and forwards input.
 
-Backend
-- [ ] Tauri commands as thin wrappers over M1–M3 (fetch lines by range, edits, motions, open/save, state)
-- [ ] Move the cursor to the changed spot after undo/redo (see the `ponytail:` comment in `editor.rs`)
+Status: everything is built. Ticked items have passing tests. Items marked "manual check" are built but can only be checked by eye in the running app (`bun run tauri dev`), and that hasn't been done yet.
 
-Look
+Backend
+
+- [x] Tauri commands as thin wrappers over M1–M3 (fetch lines by range, edits, motions, open/save, state)
+- [x] Move the cursor to the changed spot after undo/redo
+
+Look (manual check)
+
 - [ ] Replace the template page; design tokens as CSS custom properties only (dark theme, light theme = variable swap)
 - [ ] Tab bar (32px): flat tabs, accent line on the active tab, ● for dirty that turns into × on hover
-- [ ] Gutter: 4-digit reserved width, brighter current line number
+- [x] Gutter: 4-digit reserved width (tested), brighter current line number
 - [ ] Text area with scroll past the end, faint current-line highlight
 - [ ] Cursor (2px accent, blinks, solid while typing), selection (accent at 25%)
 - [ ] Overlay scrollbar (8px, hidden until hover/scroll)
-- [ ] Status bar (22px): file name + "modified", `Ln, Col`, LF/CRLF, UTF-8
+- [x] Status bar (22px): file name + "modified", `Ln, Col`, LF/CRLF, UTF-8 (content tested)
 
 Rendering and input
-- [ ] Virtualized rows: visible lines + 20 overscan, fixed row height, char width measured from the font
-- [ ] Cursor/selection/current-line as positioned layers under the text
-- [ ] Hidden `<textarea>` that follows the cursor for input, IME and dead keys
-- [ ] No layout shift on keystrokes
-- [ ] Keybindings from the spec, Cmd on macOS / Ctrl elsewhere
+
+- [x] Virtualized rows: visible lines + 20 overscan, fixed row height, char width measured from the font
+- [x] Cursor/selection/current-line as positioned layers under the text
+- [ ] Hidden `<textarea>` that follows the cursor for input, IME and dead keys (manual check: try a Japanese/Chinese IME and a dead key)
+- [ ] No layout shift on keystrokes (manual check)
+- [x] Keybindings from the spec, Cmd on macOS / Ctrl elsewhere
 
 Window
-- [ ] Close with unsaved changes shows a native Save / Don't Save / Cancel dialog
-- [ ] Window title `filename — hyper`, leading ● when dirty
+
+- [ ] Close with unsaved changes shows a native Save / Don't Save / Cancel dialog (manual check)
+- [x] Window title `filename — hyper`, leading ● when dirty
 
 Tests
-- [ ] Viewport math: visible range from scrollTop, pixel ↔ (line, col), gutter width from line count
-- [ ] 100k-line buffer creates only about viewport + overscan row elements
-- [ ] Dirty ● in tab and title: shows after an edit, clears after save and after undoing back to the save
-- [ ] Biome, tsc, clippy, rustfmt clean; CI green on all three OSes
 
-## M5: Workspace
+- [x] Viewport math: visible range from scrollTop, pixel ↔ (line, col), gutter width from line count
+- [x] 100k-line buffer creates only about viewport + overscan row elements
+- [x] Dirty ● in tab and title: shows after an edit, clears after save and after undoing back to the save
+- [ ] Biome, tsc, clippy, rustfmt clean (done locally); CI green on all three OSes (not pushed yet)
 
-- [ ] Multiple open buffers (tabs)
-- [ ] Open folder + file tree
-- [ ] Find / replace in buffer
+## M5: Workspace (done, needs a manual look)
 
-## M6: Syntax highlighting
+- [x] Multiple open buffers (tabs): `App` in `lib.rs`; Ctrl/Cmd+N, Ctrl/Cmd+W, Ctrl+Tab / Ctrl+Shift+Tab, middle-click closes; each tab keeps its scroll position
+- [x] Open folder + file tree: `tree.rs` + `src/sidebar.ts`; Ctrl/Cmd+Shift+O opens a folder, Ctrl/Cmd+B toggles the sidebar; folders load when expanded
+- [x] Find / replace in buffer: `Buffer::find` + `Editor::find_next/replace_next/replace_all` + `src/findbar.ts`; Ctrl/Cmd+F, Ctrl+H (Cmd+Alt+F on macOS), Enter/Shift+Enter, F3, Ctrl/Cmd+G, "n of m" count, case toggle, replace all as one undo step
 
-- [ ] Highlight via tree-sitter, starting with Rust, TS, Markdown
-- [ ] Re-highlight only the changed range on each edit
+## M6: Syntax highlighting (done, needs a manual look)
+
+- [x] Highlight via tree-sitter: Rust, Python, TypeScript, TSX, JavaScript, Markdown (`syntax.rs`)
+- [x] Re-highlight only what's needed: edits update the tree incrementally (`Buffer::take_changes` → `Tree::edit` → reparse with the old tree), and only the lines on screen are queried and sent
 
 ## M7: Release
 

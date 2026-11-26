@@ -1,0 +1,3 @@
+[test]
+# Gives tests a DOM (document, window, events) via happy-dom.
+preload = ["./src/test-setup.ts"]

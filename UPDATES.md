@@ -2,6 +2,40 @@
 
 Newest first.
 
+## 2026-11-26 (10)
+
+- M5 done: tabs, file tree, find/replace.
+  - `App` holds `Vec<Tab>`. Opening a file that's already open switches to its tab, and opening into an empty untitled tab reuses it. Closing the last tab leaves an untitled one. The `generation` field is now the active tab's id.
+  - New commands: `new_tab`, `close_tab`, `switch_tab`, `list_dir`. New actions: `setFind`, `findNext`, `replace`, `replaceAll`, `closeFind`. `ViewState` gained `tabs`, `find` (count + current) and `language`.
+  - `Buffer::find` searches plain text using an escaped `regex` for Unicode case folding, and handles CRLF in the query.
+  - `tree.rs`: `list_dir` puts folders first, sorts case-insensitively, skips `.git`.
+  - Frontend: `findbar.ts`, `sidebar.ts`, a tab list in `view.ts`, layout `.workspace > .sidebar + .pane`. Letter shortcuts use `e.code`, so they work on non-Latin layouts. Window-level shortcuts still work while the tree or find bar has focus.
+  - Closing a dirty tab, or the window with dirty tabs, switches to each dirty tab and asks Save / Don't Save / Cancel.
+- M6 done: tree-sitter highlighting for Rust, Python, TypeScript, TSX, JavaScript, Markdown.
+  - `Buffer` records every rope change as a byte/point `Change`. `Tab::sync` feeds them to `Tree::edit` after each action and reparses incrementally.
+  - `Syntax::highlight` queries only the requested lines (`QueryCursor::set_byte_range`). Capture names map to six classes: keyword, string, comment, function, type, constant. `lines` now returns `{ text, spans }`.
+  - Colors: five desaturated hues plus muted comments (`--syn-*` tokens).
+- Known limits (`ponytail:`): no .gitignore in the tree; open-file dedupe compares paths as given; the find count rescans the file on each action while the bar is open; Markdown uses the block grammar only (no inline code or emphasis).
+- Not built: highlighting every match on screen (only the current one is selected); prefilling find with the selection; resizable sidebar.
+- Tests: Rust 109 (32 new: find, changes, find/replace, list_dir, 13 syntax incl. incremental == fresh parse and undo, tabs/find in `App`). TS 56 (22 new: keys, findbar 7, sidebar 5, view tabs/scroll/spans). TDD: new tests failed against stubs first.
+- Not verified by eye yet: the new UI in the running app.
+
+## 2026-11-26 (9)
+
+- M4 built: the editor UI shell from `docs/m4-editor-ui.md`.
+- Rust: `App` + `Action` + `ViewState` in `lib.rs`. Commands `state`, `lines`, `edit`, `new_document`, `open`, `save`, `save_as`. `Buffer::undo`/`redo` now return the cursor position, and `Editor::undo` moves the cursor there. New: `Editor::offset_at`, `extend_to`, public `line_col`. `Motion` derives `Deserialize`.
+- Frontend: `protocol.ts`, `viewport.ts`, `keys.ts`, `view.ts`, `main.ts`, `styles.css` (design tokens). Template page, assets, `greet` and the opener plugin removed. The dialog plugin was added for open/save pickers and the Save / Don't Save / Cancel prompt.
+- Capabilities: `core:window:allow-set-title`, `core:window:allow-destroy`, `dialog:allow-open/save/message`.
+- Tooling: `bunfig.toml` preloads happy-dom for DOM tests. `tsconfig.json` sets `"types": ["bun"]` (TS 6 no longer loads `@types` automatically).
+- Known limits (`ponytail:`): CJK/emoji counted as one column, Tab inserts 4 spaces, Cmd+Q on macOS skips the unsaved prompt. Copy/cut aren't built yet.
+- Tests: Rust 77 (13 new: undo positions, offset_at, extend_to, App actions/JSON/open/save/generation). TS 34 (viewport math 18, keys 11, view 5, including 100k lines → 70 rows and the dirty ● in tab/title/status). TDD: all new tests failed against stubs first. One view test was wrong (it scrolled before loading state) and was fixed.
+- Not verified: how it looks and feels in the running app. `bun run tauri dev` compiles and launches with no errors, but nobody has looked at the window yet. CI not run (not pushed).
+
+## 2026-11-26 (8)
+
+- Added ARCHITECTURE.md: layers, per-module responsibilities, the planned M4 frontend, an invariants table, known limits, cross-platform notes. CLAUDE.md now points to it.
+- Tests: none (docs only).
+
 ## 2026-11-26 (7)
 
 - Rewrote the M4 milestone as the editor UI shell. The full spec is in `docs/m4-editor-ui.md` (layout, design tokens, virtualized rendering, IME input, keybindings, close dialog, tests). PROGRESS.md has the checklist.

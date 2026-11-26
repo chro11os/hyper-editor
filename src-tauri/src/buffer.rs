@@ -25,6 +25,18 @@ struct Group {
     edits: Vec<Edit>,
 }
 
+/// A text change in bytes and (row, byte column) points, the shape tree-sitter's
+/// `InputEdit` wants. Positions are in the LF-only text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Change {
+    pub start_byte: usize,
+    pub old_end_byte: usize,
+    pub new_end_byte: usize,
+    pub start: (usize, usize),
+    pub old_end: (usize, usize),
+    pub new_end: (usize, usize),
+}
+
 /// Text is kept LF-only inside the rope so a line break is always one char.
 /// The file's line ending is put back in `text()`.
 pub struct Buffer {
@@ -34,6 +46,8 @@ pub struct Buffer {
     redo: Vec<Group>,
     open_group: Option<Group>,
     next_id: u64,
+    /// Every mutation since the last `take_changes`, for incremental reparsing.
+    changes: Vec<Change>,
 }
 
 fn normalize(text: &str) -> String {
@@ -59,7 +73,38 @@ impl Buffer {
             redo: Vec::new(),
             open_group: None,
             next_id: 1,
+            changes: Vec::new(),
         }
+    }
+
+    /// Read-only access to the LF-only text, for the syntax highlighter.
+    pub fn rope(&self) -> &Rope {
+        &self.rope
+    }
+
+    /// Changes since the last call, oldest first. Includes undo/redo.
+    pub fn take_changes(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.changes)
+    }
+
+    /// Non-overlapping matches of `query` as char ranges, in order.
+    /// Plain text, not a regex. An empty query matches nothing.
+    pub fn find(&self, query: &str, case_sensitive: bool) -> Vec<Range<usize>> {
+        let query = normalize(query);
+        if query.is_empty() {
+            return Vec::new();
+        }
+        // A regex of the escaped query gets Unicode-correct case folding for free.
+        let Ok(re) = regex::RegexBuilder::new(&regex::escape(&query))
+            .case_insensitive(!case_sensitive)
+            .build()
+        else {
+            return Vec::new();
+        };
+        let text = self.rope.to_string();
+        re.find_iter(&text)
+            .map(|m| self.rope.byte_to_char(m.start())..self.rope.byte_to_char(m.end()))
+            .collect()
     }
 
     pub fn text(&self) -> String {
@@ -163,28 +208,32 @@ impl Buffer {
         }
     }
 
-    pub fn undo(&mut self) -> bool {
+    /// Reverts one undo step. Returns where the cursor belongs afterwards,
+    /// or `None` when there's nothing to undo.
+    pub fn undo(&mut self) -> Option<usize> {
         self.end_group();
-        let Some(group) = self.undo.pop() else {
-            return false;
-        };
+        let group = self.undo.pop()?;
         for e in group.edits.iter().rev() {
             self.splice(e.at, e.inserted.chars().count(), &e.removed);
         }
+        // Edits were reverted last-to-first, so the first edit is where we end up.
+        let first = &group.edits[0];
+        let pos = first.at + first.removed.chars().count();
         self.redo.push(group);
-        true
+        Some(pos)
     }
 
-    pub fn redo(&mut self) -> bool {
+    /// Re-applies one undone step. Returns where the cursor belongs afterwards.
+    pub fn redo(&mut self) -> Option<usize> {
         self.end_group();
-        let Some(group) = self.redo.pop() else {
-            return false;
-        };
+        let group = self.redo.pop()?;
         for e in &group.edits {
             self.splice(e.at, e.removed.chars().count(), &e.inserted);
         }
+        let last = group.edits.last().expect("groups are never empty");
+        let pos = last.at + last.inserted.chars().count();
         self.undo.push(group);
-        true
+        Some(pos)
     }
 
     /// Identifies the current text state. Equal versions mean equal text,
@@ -204,9 +253,32 @@ impl Buffer {
         }
     }
 
+    /// The only place the rope changes, so every change gets recorded here.
     fn splice(&mut self, at: usize, remove: usize, insert: &str) {
+        let start_byte = self.rope.char_to_byte(at);
+        let start = self.point(at);
+        let old_end_byte = self.rope.char_to_byte(at + remove);
+        let old_end = self.point(at + remove);
         self.rope.remove(at..at + remove);
         self.rope.insert(at, insert);
+        let new_end_char = at + insert.chars().count();
+        self.changes.push(Change {
+            start_byte,
+            old_end_byte,
+            new_end_byte: self.rope.char_to_byte(new_end_char),
+            start,
+            old_end,
+            new_end: self.point(new_end_char),
+        });
+    }
+
+    /// (row, byte column) of a char offset.
+    fn point(&self, char_idx: usize) -> (usize, usize) {
+        let line = self.rope.char_to_line(char_idx);
+        (
+            line,
+            self.rope.char_to_byte(char_idx) - self.rope.line_to_byte(line),
+        )
     }
 
     fn record(&mut self, edit: Edit) {
@@ -371,15 +443,15 @@ mod tests {
         b.insert(3, "d").unwrap();
         b.delete(0..1).unwrap();
         assert_eq!(b.text(), "bcd");
-        assert!(b.undo());
+        assert!(b.undo().is_some());
         assert_eq!(b.text(), "abcd");
-        assert!(b.undo());
+        assert!(b.undo().is_some());
         assert_eq!(b.text(), "abc");
-        assert!(!b.undo());
-        assert!(b.redo());
-        assert!(b.redo());
+        assert!(b.undo().is_none());
+        assert!(b.redo().is_some());
+        assert!(b.redo().is_some());
         assert_eq!(b.text(), "bcd");
-        assert!(!b.redo());
+        assert!(b.redo().is_none());
     }
 
     #[test]
@@ -391,9 +463,9 @@ mod tests {
         b.delete(0..1).unwrap();
         b.end_group();
         assert_eq!(b.text(), "i");
-        assert!(b.undo());
+        assert!(b.undo().is_some());
         assert_eq!(b.text(), "");
-        assert!(b.redo());
+        assert!(b.redo().is_some());
         assert_eq!(b.text(), "i");
     }
 
@@ -402,7 +474,7 @@ mod tests {
         let mut b = Buffer::from_text("x");
         b.begin_group();
         b.end_group();
-        assert!(!b.undo());
+        assert!(b.undo().is_none());
     }
 
     #[test]
@@ -411,7 +483,7 @@ mod tests {
         b.insert(1, "b").unwrap();
         b.undo();
         b.insert(1, "c").unwrap();
-        assert!(!b.redo());
+        assert!(b.redo().is_none());
         assert_eq!(b.text(), "ac");
     }
 
@@ -419,7 +491,7 @@ mod tests {
     fn failed_edit_is_not_recorded() {
         let mut b = Buffer::from_text("a");
         let _ = b.insert(9, "x");
-        assert!(!b.undo());
+        assert!(b.undo().is_none());
     }
 
     #[test]
@@ -438,8 +510,39 @@ mod tests {
         let mut b = Buffer::from_text("");
         b.begin_group();
         b.insert(0, "a").unwrap();
-        assert!(b.undo());
+        assert!(b.undo().is_some());
         assert_eq!(b.text(), "");
+    }
+
+    #[test]
+    fn undo_redo_report_cursor_position() {
+        let mut b = Buffer::from_text("0123456789");
+        b.insert(5, "abc").unwrap(); // typed at 5
+        assert_eq!(
+            b.undo(),
+            Some(5),
+            "undo typing: cursor where typing started"
+        );
+        assert_eq!(
+            b.redo(),
+            Some(8),
+            "redo typing: cursor after the typed text"
+        );
+
+        b.delete(2..4).unwrap(); // deleted "23"
+        assert_eq!(b.undo(), Some(4), "undo delete: cursor after restored text");
+        assert_eq!(b.redo(), Some(2));
+    }
+
+    #[test]
+    fn undo_position_for_a_replace_group() {
+        let mut b = Buffer::from_text("hello world");
+        b.begin_group();
+        b.delete(6..11).unwrap();
+        b.insert(6, "there").unwrap();
+        b.end_group();
+        assert_eq!(b.undo(), Some(11)); // after the restored "world"
+        assert_eq!(b.redo(), Some(11)); // after "there"
     }
 
     #[test]
@@ -483,6 +586,70 @@ mod tests {
         b.end_group();
         b.undo();
         assert_eq!(b.version(), v0);
+    }
+
+    #[test]
+    fn find_plain_text_in_char_offsets() {
+        let b = Buffer::from_text("héllo hello HELLO");
+        assert_eq!(b.find("llo", true), [2..5, 8..11]);
+        assert_eq!(b.find("hello", false), [6..11, 12..17], "é is not e");
+        assert_eq!(
+            b.find("h.llo", false),
+            Vec::<Range<usize>>::new(),
+            "not a regex"
+        );
+        assert!(b.find("", true).is_empty());
+    }
+
+    #[test]
+    fn find_works_across_crlf_line_breaks() {
+        let b = Buffer::from_text("a\r\nb a\r\nb");
+        assert_eq!(b.find("a\r\nb", true), [0..3, 4..7]);
+        assert_eq!(b.find("a\nb", true), [0..3, 4..7]);
+    }
+
+    #[test]
+    fn changes_are_recorded_in_bytes_and_points() {
+        let mut b = Buffer::from_text("x\ny");
+        b.insert(0, "é").unwrap(); // 2 bytes
+        assert_eq!(
+            b.take_changes(),
+            [Change {
+                start_byte: 0,
+                old_end_byte: 0,
+                new_end_byte: 2,
+                start: (0, 0),
+                old_end: (0, 0),
+                new_end: (0, 2),
+            }]
+        );
+        assert!(b.take_changes().is_empty(), "taking drains them");
+
+        b.delete(1..4).unwrap(); // text is "éx\ny"; removes "x\ny" (bytes 2..5)
+        let c = b.take_changes();
+        assert_eq!(c.len(), 1);
+        assert_eq!(
+            (c[0].start_byte, c[0].old_end_byte, c[0].new_end_byte),
+            (2, 5, 2)
+        );
+        assert_eq!(
+            (c[0].start, c[0].old_end, c[0].new_end),
+            ((0, 2), (1, 1), (0, 2))
+        );
+    }
+
+    #[test]
+    fn undo_and_redo_are_recorded_as_changes() {
+        let mut b = Buffer::from_text("ab");
+        b.insert(1, "X").unwrap();
+        b.take_changes();
+        b.undo();
+        let c = b.take_changes();
+        assert_eq!(c.len(), 1);
+        assert_eq!(
+            (c[0].start_byte, c[0].old_end_byte, c[0].new_end_byte),
+            (1, 2, 1)
+        );
     }
 
     #[test]
