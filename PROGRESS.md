@@ -10,34 +10,40 @@ Milestones for hyper. Each item is done only once its tests pass (see CLAUDE.md)
 - [x] CI matrix on macOS / Linux / Windows
 - [ ] Push to a remote and get CI green on all three OSes
 
-## M1: Text buffer (Rust)
+## M1: Text buffer (Rust) (done)
 
-The core. Pure Rust with no Tauri dependency, so it can be unit-tested on its own.
+The core. Pure Rust with no Tauri dependency, so it can be unit-tested on its own. Code: `src-tauri/src/buffer.rs`.
 
-- [ ] Buffer type backed by a rope (`ropey`)
-- [ ] Insert / delete at a char offset
-- [ ] Line count, line ↔ char offset conversion
-- [ ] Handles UTF-8 multibyte chars and CRLF/LF input correctly
-- [ ] Undo / redo (grouped edits)
+- [x] Buffer type backed by a rope (`ropey`)
+- [x] Insert / delete at a char offset
+- [x] Line count, line ↔ char offset conversion
+- [x] Handles UTF-8 multibyte chars and CRLF/LF input correctly
+- [x] Undo / redo (grouped edits)
 
-## M2: Cursor and selection (Rust)
+## M2: Cursor and selection (Rust) (done)
 
-- [ ] Cursor position (line, column) that stays valid after edits
-- [ ] Movement: left/right/up/down, word, line start/end, document start/end
-- [ ] Selection: extend, collapse, select all
-- [ ] Delete/replace the selection
+Code: `src-tauri/src/editor.rs`.
 
-## M3: File I/O
+- [x] Cursor position (line, column) that stays valid after edits
+- [x] Movement: left/right/up/down, word, line start/end, document start/end
+- [x] Selection: extend, collapse, select all
+- [x] Delete/replace the selection
 
-- [ ] Open a file into a buffer (detects line endings, preserves them when saving)
-- [ ] Save and save-as, with an atomic write (temp file + rename) so a crash can't corrupt the file
-- [ ] Dirty flag, plus a warning on close when there are unsaved changes
-- [ ] Error paths tested: missing file, no permission, non-UTF-8 content
+## M3: File I/O (done)
+
+Code: `src-tauri/src/file.rs`.
+
+- [x] Open a file into a buffer (detects line endings, preserves them when saving)
+- [x] Save and save-as, with an atomic write (temp file + rename) so a crash can't corrupt the file
+- [x] Dirty flag (moves back to clean when you undo to the saved state). The close warning moved to M4, since it needs a window.
+- [x] Error paths tested: missing file, no permission, non-UTF-8 content
 
 ## M4: Editor UI
 
 - [ ] Replace the template page with the editor view
 - [ ] Tauri commands as thin wrappers over M1–M3
+- [ ] Warn before closing the window with unsaved changes (`Document::is_dirty`)
+- [ ] Move the cursor to the changed spot after undo/redo (see the `ponytail:` comment in `editor.rs`)
 - [ ] Render buffer lines, cursor, selection
 - [ ] Keyboard input and shortcuts, with the right modifier per platform (Cmd on macOS, Ctrl elsewhere)
 - [ ] Only render the lines on screen, so large files stay fast
