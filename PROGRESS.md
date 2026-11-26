@@ -38,15 +38,39 @@ Code: `src-tauri/src/file.rs`.
 - [x] Dirty flag (moves back to clean when you undo to the saved state). The close warning moved to M4, since it needs a window.
 - [x] Error paths tested: missing file, no permission, non-UTF-8 content
 
-## M4: Editor UI
+## M4: Editor UI shell
 
-- [ ] Replace the template page with the editor view
-- [ ] Tauri commands as thin wrappers over M1–M3
-- [ ] Warn before closing the window with unsaved changes (`Document::is_dirty`)
+Full spec, including layout sizes, design tokens and keybindings: [docs/m4-editor-ui.md](docs/m4-editor-ui.md). Rust is the only source of truth for text, cursor, selection and dirty state; JS only renders and forwards input.
+
+Backend
+- [ ] Tauri commands as thin wrappers over M1–M3 (fetch lines by range, edits, motions, open/save, state)
 - [ ] Move the cursor to the changed spot after undo/redo (see the `ponytail:` comment in `editor.rs`)
-- [ ] Render buffer lines, cursor, selection
-- [ ] Keyboard input and shortcuts, with the right modifier per platform (Cmd on macOS, Ctrl elsewhere)
-- [ ] Only render the lines on screen, so large files stay fast
+
+Look
+- [ ] Replace the template page; design tokens as CSS custom properties only (dark theme, light theme = variable swap)
+- [ ] Tab bar (32px): flat tabs, accent line on the active tab, ● for dirty that turns into × on hover
+- [ ] Gutter: 4-digit reserved width, brighter current line number
+- [ ] Text area with scroll past the end, faint current-line highlight
+- [ ] Cursor (2px accent, blinks, solid while typing), selection (accent at 25%)
+- [ ] Overlay scrollbar (8px, hidden until hover/scroll)
+- [ ] Status bar (22px): file name + "modified", `Ln, Col`, LF/CRLF, UTF-8
+
+Rendering and input
+- [ ] Virtualized rows: visible lines + 20 overscan, fixed row height, char width measured from the font
+- [ ] Cursor/selection/current-line as positioned layers under the text
+- [ ] Hidden `<textarea>` that follows the cursor for input, IME and dead keys
+- [ ] No layout shift on keystrokes
+- [ ] Keybindings from the spec, Cmd on macOS / Ctrl elsewhere
+
+Window
+- [ ] Close with unsaved changes shows a native Save / Don't Save / Cancel dialog
+- [ ] Window title `filename — hyper`, leading ● when dirty
+
+Tests
+- [ ] Viewport math: visible range from scrollTop, pixel ↔ (line, col), gutter width from line count
+- [ ] 100k-line buffer creates only about viewport + overscan row elements
+- [ ] Dirty ● in tab and title: shows after an edit, clears after save and after undoing back to the save
+- [ ] Biome, tsc, clippy, rustfmt clean; CI green on all three OSes
 
 ## M5: Workspace
 

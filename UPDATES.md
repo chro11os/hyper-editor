@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-11-26 (7)
+
+- Rewrote the M4 milestone as the editor UI shell. The full spec is in `docs/m4-editor-ui.md` (layout, design tokens, virtualized rendering, IME input, keybindings, close dialog, tests). PROGRESS.md has the checklist.
+- Tests: none (docs only).
+
 ## 2026-11-26 (6)
 
 - M3 done: `Document` in `src-tauri/src/file.rs` holds an `Editor`, an optional path, and the saved version.
