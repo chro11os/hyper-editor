@@ -12,12 +12,15 @@ export interface KeyLike {
   shiftKey: boolean;
 }
 
-// ponytail: Tab always inserts 4 spaces. Detect the file's indentation (or add a
-// setting in M7) when tab-indented files need it.
-const INDENT = "    ";
+// ponytail: Tab always inserts spaces (tabWidth from settings). Detect the file's
+// indentation when tab-indented files need real tabs.
 
 /** `null` means "not ours": let the textarea handle it (typing, paste, IME). */
-export function keyToAction(e: KeyLike, mac: boolean): Action | Command | null {
+export function keyToAction(
+  e: KeyLike,
+  mac: boolean,
+  tabWidth = 4,
+): Action | Command | null {
   const primary = mac ? e.metaKey : e.ctrlKey;
   const word = mac ? e.altKey : e.ctrlKey;
   // Windows reports AltGr as Ctrl+Alt; those keystrokes are characters.
@@ -53,7 +56,7 @@ export function keyToAction(e: KeyLike, mac: boolean): Action | Command | null {
     case "Enter":
       return { type: "insert", text: "\n" };
     case "Tab":
-      return { type: "insert", text: INDENT };
+      return { type: "insert", text: " ".repeat(tabWidth) };
     case "F3":
       return { type: "findNext", backwards: e.shiftKey };
   }
@@ -86,6 +89,8 @@ export function keyToAction(e: KeyLike, mac: boolean): Action | Command | null {
       return mac ? null : { type: "findBar", replace: true };
     case "g":
       return { type: "findNext", backwards: e.shiftKey };
+    case ",":
+      return { type: "openSettings" };
   }
   return null;
 }

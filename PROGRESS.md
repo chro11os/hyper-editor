@@ -90,11 +90,11 @@ Tests
 - [x] Highlight via tree-sitter: Rust, Python, TypeScript, TSX, JavaScript, Markdown (`syntax.rs`)
 - [x] Re-highlight only what's needed: edits update the tree incrementally (`Buffer::take_changes` → `Tree::edit` → reparse with the old tree), and only the lines on screen are queried and sent
 
-## M7: Release
+## M7: Release (done, first CI release pending)
 
-- [ ] App icon and name in place of the Tauri defaults
-- [ ] Release builds for macOS (.dmg), Linux (.AppImage/.deb), Windows (.msi) from CI
-- [ ] Settings file (font, tab width, theme)
+- [x] App icon and name in place of the Tauri defaults (`src-tauri/icons/icon.svg` → `bun tauri icon`; identifier `dev.hyper.editor`)
+- [x] Release builds for macOS (.dmg, universal), Linux (.deb), Windows (.msi) from CI: `.github/workflows/release.yml` on a `v*` tag, uploads to a draft release. MSI verified locally; .deb and .dmg only build in CI. AppImage dropped (not asked for). Unsigned.
+- [x] Settings file (font, tab width, theme): `settings.json` in the app config dir, opened with Ctrl/Cmd+, and re-applied on save (`settings.rs`, `src/settings.ts`)
 
 ## Later (not planned yet)
 

@@ -87,7 +87,8 @@ export type Command =
   | { type: "nextTab" }
   | { type: "prevTab" }
   | { type: "toggleSidebar" }
-  | { type: "findBar"; replace: boolean };
+  | { type: "findBar"; replace: boolean }
+  | { type: "openSettings" };
 
 /** The Rust side, as seen by the view. Tests swap in a fake. */
 export interface Backend {

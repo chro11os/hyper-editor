@@ -27,6 +27,7 @@ class FakeBackend implements Backend {
   generation = 1;
   extraTabs: TabInfo[] = [];
   spans: Span[] = [];
+  actions: Action[] = [];
 
   constructor(public lineCount: number) {}
 
@@ -64,6 +65,7 @@ class FakeBackend implements Backend {
   }
 
   async edit(action: Action) {
+    this.actions.push(action);
     if (action.type === "insert") {
       this.history.push(this.version);
       this.version = this.next++;
@@ -261,4 +263,15 @@ describe("syntax highlighting (M6)", () => {
     await view.refresh();
     expect(q(".tok-string")?.textContent).toBe("ab");
   });
+});
+
+test("tab width setting changes what Tab inserts", async () => {
+  const fake = new FakeBackend(1);
+  const view = new EditorView(root, fake, { metrics });
+  await view.refresh();
+  await view.setTabWidth(2);
+  const input = q("textarea") as HTMLTextAreaElement;
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+  await view.refresh();
+  expect(fake.actions).toContainEqual({ type: "insert", text: "  " });
 });

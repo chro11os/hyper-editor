@@ -20,6 +20,14 @@ Then: `bun install --frozen-lockfile`.
 
 CI (`.github/workflows/ci.yml`) runs lint and tests on all three OSes on every push.
 
+## Releasing
+
+1. Bump `version` in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
+2. Commit, then `git tag v<version> && git push origin v<version>`.
+3. `.github/workflows/release.yml` builds .deb, .dmg (universal) and .msi and attaches them to a draft release on GitHub. Check it, then publish.
+
+Local build for your own OS: `bun tauri build`.
+
 ## Commands
 
 - Run app: `bun run tauri dev`

@@ -1,0 +1,57 @@
+name: release
+
+# Push a tag like v0.1.0 to build installers and attach them to a draft
+# GitHub release. Review the draft, then publish it by hand.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 so the .deb links against an older glibc and installs on more distros.
+          - os: ubuntu-22.04
+            args: --bundles deb
+          - os: macos-latest
+            args: --target universal-apple-darwin --bundles dmg
+          - os: windows-latest
+            args: --bundles msi
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: linux system deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      # rustup reads rust-toolchain.toml; the universal macOS build needs both targets.
+      - run: rustup show
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+
+      # ponytail: unsigned. macOS Gatekeeper and Windows SmartScreen will warn on
+      # first launch. Add signing secrets (APPLE_CERTIFICATE, ...) when that matters.
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: bun tauri
+          args: ${{ matrix.args }}
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: hyper ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseBody: Unsigned build. macOS and Windows will warn on first launch.
+          releaseDraft: true

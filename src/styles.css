@@ -45,6 +45,24 @@
   --input-h: 22px;
 }
 
+/* Light theme: same roles, darker hues so syntax colors hold contrast on white. */
+:root[data-theme="light"] {
+  --bg: #f7f7f5;
+  --bg-muted: #ececea;
+  --bg-line: rgba(0, 0, 0, 0.035);
+  --border: #d9d9d5;
+  --fg: #2b2b2e;
+  --fg-muted: #7a7a80;
+  --fg-dim: #b2b2b6;
+  --accent: #3b63c4;
+
+  --syn-keyword: #6b4fa8;
+  --syn-string: #4a7a32;
+  --syn-function: #3d5a80;
+  --syn-type: #84692e;
+  --syn-constant: #a5532f;
+}
+
 * {
   box-sizing: border-box;
 }

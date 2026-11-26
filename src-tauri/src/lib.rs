@@ -1,6 +1,7 @@
 pub mod buffer;
 pub mod editor;
 pub mod file;
+pub mod settings;
 pub mod syntax;
 pub mod tree;
 
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use syntax::{Lang, Span, Syntax};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 /// One open file: its document plus its parse tree (when the language is known).
 struct Tab {
@@ -450,13 +451,42 @@ fn list_dir(path: PathBuf) -> Result<Vec<tree::Entry>, String> {
     tree::list_dir(&path).map_err(|e| e.to_string())
 }
 
+fn settings_path(handle: &AppHandle) -> Result<PathBuf, String> {
+    let dir = handle.path().app_config_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join("settings.json"))
+}
+
+#[tauri::command]
+fn settings(handle: AppHandle) -> Result<settings::Settings, String> {
+    settings::load(&settings_path(&handle)?)
+}
+
+/// Opens settings.json in a tab, writing the defaults first if it doesn't exist.
+#[tauri::command]
+fn open_settings(handle: AppHandle, app: AppState) -> Result<ViewState, String> {
+    let path = settings_path(&handle)?;
+    settings::ensure(&path).map_err(|e| e.to_string())?;
+    try_view(app, |a| a.open(path))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(App::new()))
         .invoke_handler(tauri::generate_handler![
-            state, lines, edit, new_tab, close_tab, switch_tab, open, save, save_as, list_dir
+            state,
+            lines,
+            edit,
+            new_tab,
+            close_tab,
+            switch_tab,
+            open,
+            save,
+            save_as,
+            list_dir,
+            settings,
+            open_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-11-26 (11)
+
+- M7 done: release setup.
+  - Icon: `src-tauri/icons/icon.svg` (lowercase h + the accent cursor, in the app's own colors), all sizes generated with `bun tauri icon`. Mobile icon folders removed. Identifier `dev.hyper.app` → `dev.hyper.editor` (Tauri warns about `.app` on macOS). Default window 1100×720, min 480×320.
+  - `.github/workflows/release.yml`: on a `v*` tag, `tauri-action` builds .deb (ubuntu-22.04), universal .dmg (macOS), .msi (Windows) and attaches them to a draft GitHub release. Bundle targets in `tauri.conf.json` are `deb`, `dmg`, `msi`.
+  - Settings: `settings.rs` reads `settings.json` from the app config dir (`fontFamily`, `fontSize`, `tabWidth`, `theme`). Every key is optional, numbers are clamped, unknown keys are ignored, a bad file shows an error and keeps the defaults. Ctrl/Cmd+, opens it in a tab (writing defaults first); saving any file re-applies settings. New commands `settings`, `open_settings`.
+  - Frontend: `src/settings.ts` sets `--code-font`, `--code-size`, `--tab-size`, `data-theme`. Light theme is a color-block swap in `styles.css`. Tab inserts `tabWidth` spaces and tab chars draw at that width.
+- Known limits (`ponytail:`): installers are unsigned, so Gatekeeper and SmartScreen warn on first launch. Tab still inserts spaces, never a tab char.
+- Tests: Rust 115 (6 new in `settings::tests`). TS 60 (4 new: Tab width and Ctrl+, in keys, `applySettings`, view Tab with width 2). TDD: new tests failed against stubs first.
+- Verified: `bun tauri build` produces `hyper_0.1.0_x64_en-US.msi` (3.1 MiB) on Windows and the release exe launches. .deb and .dmg not built locally (CI only).
+
 ## 2026-11-26 (10)
 
 - M5 done: tabs, file tree, find/replace.

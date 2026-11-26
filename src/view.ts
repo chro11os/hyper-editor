@@ -10,6 +10,7 @@ import {
   gutterWidth,
   type Metrics,
   selectionSpans,
+  TAB_SIZE,
   TEXT_PAD,
   toPixel,
   visibleRange,
@@ -44,6 +45,7 @@ const COMMANDS = new Set<string>([
   "prevTab",
   "toggleSidebar",
   "findBar",
+  "openSettings",
 ] satisfies Command["type"][]);
 export const isCommand = (a: Action | Command): a is Command =>
   COMMANDS.has(a.type);
@@ -83,6 +85,7 @@ export class EditorView {
   state: ViewState | null = null;
 
   private m: Metrics;
+  private tabWidth = TAB_SIZE;
   private width = 0;
   private height = 0;
   private scrollTop = 0;
@@ -201,6 +204,14 @@ export class EditorView {
     });
   }
 
+  /** Tab width from settings: what Tab inserts and how wide a tab char draws. */
+  setTabWidth(width: number): Promise<void> {
+    return this.enqueue(() => {
+      this.tabWidth = width;
+      return this.draw(false);
+    });
+  }
+
   /** Measure the code font again, e.g. after web fonts finish loading. */
   remeasure(): Promise<void> {
     return this.setMetrics(this.measure());
@@ -257,7 +268,7 @@ export class EditorView {
 
     this.input.addEventListener("keydown", (e) => {
       if (e.isComposing || this.composing) return;
-      const action = keyToAction(e, mac);
+      const action = keyToAction(e, mac, this.tabWidth);
       if (!action) return;
       e.preventDefault();
       if (isCommand(action)) this.opts.onCommand?.(action);
@@ -321,7 +332,7 @@ export class EditorView {
       this.m,
       this.state.lineCount,
     );
-    const col = colFromVisual(this.lineText(line) ?? "", vcol);
+    const col = colFromVisual(this.lineText(line) ?? "", vcol, this.tabWidth);
     this.dispatch({ type: "click", line, col, extend });
   }
 
@@ -334,7 +345,9 @@ export class EditorView {
 
   private headVcol(s: ViewState): number {
     const text = this.lineText(s.head.line);
-    return text === undefined ? s.head.col : visualCol(text, s.head.col);
+    return text === undefined
+      ? s.head.col
+      : visualCol(text, s.head.col, this.tabWidth);
   }
 
   private setScroll(top: number, left: number): void {
@@ -435,7 +448,7 @@ export class EditorView {
       numEls.push(ln);
       this.maxCols = Math.max(
         this.maxCols,
-        visualCol(text, Number.POSITIVE_INFINITY),
+        visualCol(text, Number.POSITIVE_INFINITY, this.tabWidth),
       );
     });
     this.rows.replaceChildren(...rowEls);
@@ -452,13 +465,15 @@ export class EditorView {
     this.currentLine.style.top = `${s.head.line * rh}px`;
 
     this.selection.replaceChildren(
-      ...selectionSpans(s.anchor, s.head, start, texts).map((span) => {
-        const d = el("div", "sel");
-        d.style.top = `${span.line * rh}px`;
-        d.style.left = `${toPixel(0, span.from, this.m).x}px`;
-        d.style.width = `${(span.to - span.from) * cw}px`;
-        return d;
-      }),
+      ...selectionSpans(s.anchor, s.head, start, texts, this.tabWidth).map(
+        (span) => {
+          const d = el("div", "sel");
+          d.style.top = `${span.line * rh}px`;
+          d.style.left = `${toPixel(0, span.from, this.m).x}px`;
+          d.style.width = `${(span.to - span.from) * cw}px`;
+          return d;
+        },
+      ),
     );
 
     const { x, y } = toPixel(s.head.line, this.headVcol(s), this.m);

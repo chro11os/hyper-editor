@@ -144,3 +144,21 @@ describe("left to the textarea", () => {
     expect(win("v", { ctrlKey: true })).toBeNull();
   });
 });
+
+describe("settings", () => {
+  test("Tab inserts tab-width spaces", () => {
+    expect(keyToAction(key("Tab"), false, 2)).toEqual({
+      type: "insert",
+      text: "  ",
+    });
+  });
+
+  test("Ctrl/Cmd+, opens settings", () => {
+    expect(win(",", { ctrlKey: true, code: "Comma" })).toEqual({
+      type: "openSettings",
+    });
+    expect(mac(",", { metaKey: true, code: "Comma" })).toEqual({
+      type: "openSettings",
+    });
+  });
+});

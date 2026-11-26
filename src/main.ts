@@ -7,6 +7,7 @@ import { message, open, save } from "@tauri-apps/plugin-dialog";
 import { FindBar } from "./findbar";
 import { keyToAction } from "./keys";
 import type { Backend, Command, Entry, Line, ViewState } from "./protocol";
+import { applySettings, type Settings } from "./settings";
 import { FileTree } from "./sidebar";
 import { EditorView, isCommand } from "./view";
 
@@ -80,6 +81,9 @@ async function run(cmd: Command): Promise<void> {
     case "findBar":
       findBar.show(cmd.replace);
       return; // focus stays in the find bar
+    case "openSettings":
+      await openSettings();
+      break;
   }
   view.focus();
 }
@@ -113,6 +117,8 @@ async function saveFile(saveAs: boolean): Promise<boolean> {
       return s;
     }
   });
+  // Cheap, and covers saving settings.json from its tab.
+  if (ok) await loadSettings();
   return ok;
 }
 
@@ -126,6 +132,28 @@ async function openPath(path: string): Promise<void> {
     }
   });
   view.focus();
+}
+
+async function loadSettings(): Promise<void> {
+  try {
+    const s = await invoke<Settings>("settings");
+    applySettings(document.documentElement, s);
+    await view.setTabWidth(s.tabWidth);
+    await view.remeasure();
+  } catch (err) {
+    await showError("Couldn't read settings.json", err);
+  }
+}
+
+async function openSettings(): Promise<void> {
+  await view.apply(async () => {
+    try {
+      return await invoke<ViewState>("open_settings");
+    } catch (err) {
+      await showError("Couldn't open settings", err);
+      return backend.state();
+    }
+  });
 }
 
 async function openFolder(): Promise<void> {
@@ -194,5 +222,6 @@ new ResizeObserver(() => {
 void document.fonts.ready.then(() => view.remeasure());
 document.fonts.addEventListener("loadingdone", () => void view.remeasure());
 
+void loadSettings();
 void view.refresh();
 view.focus();

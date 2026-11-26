@@ -43,6 +43,10 @@ Each layer only calls the one below it. None of the core modules depend on Tauri
 - `highlight(start, end)` runs the grammar's highlights query only over those lines. Capture names map to six classes (keyword, string, comment, function, type, constant). Outer nodes paint first and inner nodes over them, and for the same node the first pattern wins. The output is char-column spans per line.
 - Grammars and compiled queries are built once per language (`OnceLock`).
 
+### `settings.rs`: user settings
+
+- `settings.json` in the app config dir. `parse` fills missing keys with defaults, clamps `tabWidth` (1–16) and `fontSize` (6–72), and ignores unknown keys. A missing file means defaults; `ensure` writes them so the file can be opened. The frontend applies the result as CSS custom properties (`src/settings.ts`).
+
 ### `tree.rs`: file tree
 
 - `list_dir` returns one directory level: folders first, then case-insensitive names, without `.git`. The frontend loads a folder's children only when it's expanded.
@@ -67,7 +71,7 @@ Each layer only calls the one below it. None of the core modules depend on Tauri
 
 After every action, `Tab::sync` drains buffer changes into the syntax tree, so changes never pile up. `lines(start, end)` returns `{ text, spans }` for just those lines.
 
-Commands (`state`, `lines`, `edit`, `new_tab`, `close_tab`, `switch_tab`, `open`, `save`, `save_as`, `list_dir`) lock the `Mutex<App>`, call one `App` method, and return a `ViewState`. File errors come back as strings. `App` itself has no Tauri types and is unit-tested.
+Commands (`state`, `lines`, `edit`, `new_tab`, `close_tab`, `switch_tab`, `open`, `save`, `save_as`, `list_dir`, `settings`, `open_settings`) lock the `Mutex<App>`, call one `App` method, and return a `ViewState`. File errors come back as strings. `App` itself has no Tauri types and is unit-tested.
 
 ## Frontend (`src/`)
 
@@ -81,6 +85,7 @@ Spec: [docs/m4-editor-ui.md](docs/m4-editor-ui.md).
 | `view.ts`     | `EditorView`: builds the DOM, renders `ViewState` (tabs, rows with token spans), forwards input            | `view.test.ts` (happy-dom + fake backend) |
 | `findbar.ts`  | find / replace bar; sends `setFind`/`findNext`/`replace…` actions, shows the count                         | `findbar.test.ts`                         |
 | `sidebar.ts`  | `FileTree`: lazy folder tree, opens files                                                                  | `sidebar.test.ts`                         |
+| `settings.ts` | applies settings as CSS custom properties and `data-theme`                                                 | `settings.test.ts`                        |
 | `main.ts`     | Tauri wiring: real backend, file dialogs, window title, close prompt, resize/font observers                | manual                                    |
 | `styles.css`  | design tokens (the only place values live) and layout                                                      | manual                                    |
 
@@ -114,7 +119,8 @@ Each one is marked in the code with a `ponytail:` comment, so `grep -rn "ponytai
 - The cursor steps by char, not grapheme cluster.
 - Saving through a symlink replaces the link with a regular file.
 - Every char counts as one column, so the cursor drifts on lines with CJK or emoji (`viewport.ts`).
-- Tab always inserts 4 spaces (`keys.ts`).
+- Tab always inserts spaces (`tabWidth` from settings), never a tab char (`keys.ts`).
+- Release installers are unsigned (`release.yml`).
 - Only closing the window prompts about unsaved changes; Cmd+Q on macOS doesn't (`main.ts`).
 - The file tree doesn't read .gitignore (`tree.rs`).
 - "Already open" compares paths as given, not canonicalized (`lib.rs`).
@@ -125,4 +131,4 @@ Not built yet: copy and cut (paste works, through the textarea), double-click to
 
 ## Cross-platform
 
-The same code runs on macOS, Linux and Windows. Versions are pinned (`rust-toolchain.toml`, `packageManager`, lockfiles), line endings in the repo are LF (`.gitattributes`), and CI runs lint and tests on all three OSes. Platform-specific code so far is limited to two tests, which exist because read-only files and permissions behave differently on Windows and Unix.
+The same code runs on macOS, Linux and Windows. Versions are pinned (`rust-toolchain.toml`, `packageManager`, lockfiles), line endings in the repo are LF (`.gitattributes`), and CI runs lint and tests on all three OSes. Tagging `v*` runs `release.yml`, which builds the .deb, .dmg and .msi on their native runners. Platform-specific code so far is limited to two tests, which exist because read-only files and permissions behave differently on Windows and Unix.
