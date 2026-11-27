@@ -602,25 +602,48 @@ impl App {
         self.active = self.tabs.len() - 1;
     }
 
-    /// Opens `path` in a tab. Switches to it if it's already open, and reuses the
-    /// active tab if that's an empty untitled one.
-    pub fn open(&mut self, path: PathBuf) -> Result<(), FileError> {
+    /// Checks if `path` is already open and switches to it, returning `true`.
+    fn switch_to_open_path(&mut self, path: &Path) -> bool {
         if let Some(i) = self
             .tabs
             .iter()
-            .position(|t| t.doc.path().is_some_and(|p| same_path(p, &path)))
+            .position(|t| t.doc.path().is_some_and(|p| same_path(p, path)))
         {
             self.active = i;
-            return Ok(());
+            true
+        } else {
+            false
         }
-        let doc = Document::open(path)?;
-        let tab = Tab::new(self.new_id(), doc);
+    }
+
+    /// Inserts a pre-loaded `(Document, Option<Syntax>)` tab into `App`.
+    fn insert_loaded_tab(&mut self, doc: Document, syntax: Option<Syntax>) {
+        let tab = Tab {
+            id: self.new_id(),
+            doc,
+            syntax,
+            reload_rev: 0,
+        };
         if self.tab().pristine() {
             self.tabs[self.active] = tab;
         } else {
             self.tabs.push(tab);
             self.active = self.tabs.len() - 1;
         }
+    }
+
+    /// Opens `path` in a tab. Switches to it if it's already open, and reuses the
+    /// active tab if that's an empty untitled one.
+    pub fn open(&mut self, path: PathBuf) -> Result<(), FileError> {
+        if self.switch_to_open_path(&path) {
+            return Ok(());
+        }
+        let doc = Document::open(path)?;
+        let syntax = doc
+            .path()
+            .and_then(Lang::from_path)
+            .map(|lang| Syntax::new(lang, doc.editor.buffer().rope()));
+        self.insert_loaded_tab(doc, syntax);
         Ok(())
     }
 
@@ -760,7 +783,7 @@ impl Default for App {
 
 type AppState<'a> = State<'a, Mutex<App>>;
 type TermState<'a> = State<'a, Mutex<TerminalManager>>;
-type LspState<'a> = State<'a, Mutex<lsp::LspManager>>;
+type LspState<'a> = State<'a, Arc<Mutex<lsp::LspManager>>>;
 
 fn lock<'a, T>(state: &'a State<'a, Mutex<T>>) -> std::sync::MutexGuard<'a, T> {
     // A panic in one command must not brick the window; the data is still usable.
@@ -838,8 +861,29 @@ fn switch_tab(app: AppState, id: u64) -> ViewState {
 }
 
 #[tauri::command]
-fn open(app: AppState, path: PathBuf) -> Result<ViewState, String> {
-    try_view(app, |a| a.open(path))
+async fn open(app: AppState<'_>, path: PathBuf) -> Result<ViewState, String> {
+    {
+        let mut guard = lock(&app);
+        if guard.switch_to_open_path(&path) {
+            return Ok(guard.view());
+        }
+    }
+    // Read file and run initial tree-sitter parse off the UI thread.
+    let (doc, syntax) = tauri::async_runtime::spawn_blocking(move || {
+        let doc = Document::open(path)?;
+        let syntax = doc
+            .path()
+            .and_then(Lang::from_path)
+            .map(|lang| Syntax::new(lang, doc.editor.buffer().rope()));
+        Ok::<_, FileError>((doc, syntax))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    let mut guard = lock(&app);
+    guard.insert_loaded_tab(doc, syntax);
+    Ok(guard.view())
 }
 
 #[tauri::command]
@@ -853,8 +897,10 @@ fn save_as(app: AppState, path: PathBuf) -> Result<ViewState, String> {
 }
 
 #[tauri::command]
-fn list_dir(path: PathBuf) -> Result<Vec<tree::Entry>, String> {
-    tree::list_dir(&path).map_err(|e| e.to_string())
+async fn list_dir(path: PathBuf) -> Result<Vec<tree::Entry>, String> {
+    tauri::async_runtime::spawn_blocking(move || tree::list_dir(&path).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1007,7 +1053,12 @@ async fn git_revert_file(path: PathBuf) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn lsp_sync(app: AppState, lsp: LspState, handle: AppHandle, root: Option<PathBuf>) {
+async fn lsp_sync(
+    app: AppState<'_>,
+    lsp: LspState<'_>,
+    handle: AppHandle,
+    root: Option<PathBuf>,
+) -> Result<(), String> {
     let info = {
         let app = lock(&app);
         let tab = app.tab();
@@ -1018,38 +1069,75 @@ fn lsp_sync(app: AppState, lsp: LspState, handle: AppHandle, root: Option<PathBu
         lang.zip(path).map(|(l, p)| (l, p, text, version))
     };
     let Some((lang, path, text, version)) = info else {
-        return;
+        return Ok(());
     };
-    let on_diag = Arc::new(move |ev: lsp::DiagnosticsEvent| {
-        let _ = handle.emit("lsp-diagnostics", ev);
-    });
-    lock(&lsp).sync_document(lang, root.as_deref(), &path, &text, version, on_diag);
+    let lsp = Arc::clone(&lsp);
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let on_diag = Arc::new(move |ev: lsp::DiagnosticsEvent| {
+            let _ = handle.emit("lsp-diagnostics", ev);
+        });
+        lsp.lock().unwrap_or_else(|e| e.into_inner()).sync_document(
+            lang,
+            root.as_deref(),
+            &path,
+            &text,
+            version,
+            on_diag,
+        );
+    })
+    .await;
+    Ok(())
 }
 
 #[tauri::command]
-fn lsp_definition(app: AppState, lsp: LspState) -> Option<lsp::Location> {
-    let (lang, path, line, col) = {
+async fn lsp_definition(
+    app: AppState<'_>,
+    lsp: LspState<'_>,
+) -> Result<Option<lsp::Location>, String> {
+    let info = {
         let app = lock(&app);
         let tab = app.tab();
-        let lang = tab.syntax.as_ref()?.lang();
-        let path = tab.doc.path()?.to_path_buf();
+        let lang = tab.syntax.as_ref().map(|s| s.lang());
+        let path = tab.doc.path().map(Path::to_path_buf);
         let (line, col) = tab.doc.editor.cursor();
-        (lang, path, line, col)
+        lang.zip(path).map(|(l, p)| (l, p, line, col))
     };
-    lock(&lsp).definition(lang, &path, line, col)
+    let Some((lang, path, line, col)) = info else {
+        return Ok(None);
+    };
+    let lsp = Arc::clone(&lsp);
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        lsp.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .definition(lang, &path, line, col)
+    })
+    .await
+    .ok()
+    .flatten())
 }
 
 #[tauri::command]
-fn lsp_hover(app: AppState, lsp: LspState) -> Option<String> {
-    let (lang, path, line, col) = {
+async fn lsp_hover(app: AppState<'_>, lsp: LspState<'_>) -> Result<Option<String>, String> {
+    let info = {
         let app = lock(&app);
         let tab = app.tab();
-        let lang = tab.syntax.as_ref()?.lang();
-        let path = tab.doc.path()?.to_path_buf();
+        let lang = tab.syntax.as_ref().map(|s| s.lang());
+        let path = tab.doc.path().map(Path::to_path_buf);
         let (line, col) = tab.doc.editor.cursor();
-        (lang, path, line, col)
+        lang.zip(path).map(|(l, p)| (l, p, line, col))
     };
-    lock(&lsp).hover(lang, &path, line, col)
+    let Some((lang, path, line, col)) = info else {
+        return Ok(None);
+    };
+    let lsp = Arc::clone(&lsp);
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        lsp.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hover(lang, &path, line, col)
+    })
+    .await
+    .ok()
+    .flatten())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1060,7 +1148,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(app))
         .manage(Mutex::new(TerminalManager::new()))
-        .manage(Mutex::new(lsp::LspManager::new()))
+        .manage(Arc::new(Mutex::new(lsp::LspManager::new())))
         .invoke_handler(tauri::generate_handler![
             state,
             startup_folder,

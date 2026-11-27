@@ -93,6 +93,24 @@ function fillRow(row: HTMLElement, line: Line): void {
   if (pos < chars.length) row.append(chars.slice(pos).join(""));
 }
 
+const WORD_CHAR = /[A-Za-z0-9_]/;
+
+function findWordRanges(line: string, word: string): [number, number][] {
+  if (!word || line.length < word.length) return [];
+  const out: [number, number][] = [];
+  let idx = 0;
+  while (true) {
+    const at = line.indexOf(word, idx);
+    if (at === -1) break;
+    const end = at + word.length;
+    const beforeOk = at === 0 || !WORD_CHAR.test(line[at - 1]);
+    const afterOk = end === line.length || !WORD_CHAR.test(line[end]);
+    if (beforeOk && afterOk) out.push([at, end]);
+    idx = end;
+  }
+  return out;
+}
+
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className: string,
@@ -160,7 +178,12 @@ export class EditorView {
   private stDiag: HTMLElement;
   private stPos: HTMLElement;
   private diffs = new Map<number, DiffKind>();
+  private diffsRev = 0;
   private diagnostics: Diagnostic[] = [];
+  private paintedRowsKey = "";
+  private paintedGutterKey = "";
+  private paintedTabsKey = "";
+  private currentLnEl: HTMLElement | null = null;
   private stIndent: HTMLElement;
   private stEol: HTMLElement;
   private stLang: HTMLElement;
@@ -310,7 +333,8 @@ export class EditorView {
   setDiffs(diffs: LineDiff[]): void {
     this.diffs.clear();
     for (const d of diffs) this.diffs.set(d.line, d.kind);
-    if (this.state) this.paint(this.state);
+    this.diffsRev++;
+    if (this.state) this.paintGutter(this.state);
   }
 
   /** Updates LSP diagnostics rendered as underlines and counted in the status bar. */
@@ -323,7 +347,7 @@ export class EditorView {
     if (warns) parts.push(`${warns}W`);
     this.stDiag.textContent = parts.join(" ");
     this.stDiag.classList.toggle("has-errors", errors > 0);
-    if (this.state) this.paint(this.state);
+    if (this.state) this.paintDiagnostics();
   }
 
   getDiagnostics(): Diagnostic[] {
@@ -580,8 +604,7 @@ export class EditorView {
       s.lineCount,
     );
     const findKey = s.find ? (s.find.rev ?? s.find.count) : 0;
-    const wordKey = s.wordUnderCursor ?? "";
-    const key = `${s.generation}:${s.version}:${findKey}:${wordKey}`;
+    const key = `${s.generation}:${s.version}:${findKey}`;
     const c = this.cache;
     if (
       c.key !== key ||
@@ -592,6 +615,7 @@ export class EditorView {
       this.cache = { key, start: range.start, lines };
     }
     this.paint(s);
+    this.opts.onState?.(s);
     void this.updateSticky(s);
   }
 
@@ -636,36 +660,38 @@ export class EditorView {
     );
   }
 
-  private paint(s: ViewState): void {
+  private paintGutter(s: ViewState): void {
     const { rowHeight: rh, charWidth: cw } = this.m;
     const { start, lines } = this.cache;
-
-    const rowEls: HTMLElement[] = [];
-    const numEls: HTMLElement[] = [];
-    const texts = lines.map((l) => l.text);
-    lines.forEach((l, i) => {
-      const text = l.text;
-      const line = start + i;
-      const top = `${line * rh}px`;
-      const row = el("div", "row");
-      fillRow(row, l);
-      row.style.top = top;
-      rowEls.push(row);
-      const diff = this.diffs.get(line);
-      const lnCls =
-        (line === s.head.line ? "ln current" : "ln") +
-        (diff ? ` diff-${diff}` : "");
-      const ln = el("div", lnCls, undefined, String(line + 1));
-      ln.style.top = top;
-      numEls.push(ln);
-      this.maxCols = Math.max(
-        this.maxCols,
-        visualCol(text, Number.POSITIVE_INFINITY, this.tabWidth),
-      );
-    });
-    this.rows.replaceChildren(...rowEls);
-    this.gutterRows.replaceChildren(...numEls);
-    this.sizeContent(s);
+    const gutterKey = `${this.cache.key}:${start}:${lines.length}:${this.diffsRev}:${rh}`;
+    if (gutterKey !== this.paintedGutterKey) {
+      this.paintedGutterKey = gutterKey;
+      const numEls: HTMLElement[] = [];
+      this.currentLnEl = null;
+      for (let i = 0; i < lines.length; i++) {
+        const line = start + i;
+        const diff = this.diffs.get(line);
+        const isCur = line === s.head.line;
+        const lnCls =
+          (isCur ? "ln current" : "ln") + (diff ? ` diff-${diff}` : "");
+        const ln = el("div", lnCls, undefined, String(line + 1));
+        ln.style.top = `${line * rh}px`;
+        if (isCur) this.currentLnEl = ln;
+        numEls.push(ln);
+      }
+      this.gutterRows.replaceChildren(...numEls);
+    } else {
+      const idx = s.head.line - start;
+      const nextCur =
+        idx >= 0 && idx < this.gutterRows.children.length
+          ? (this.gutterRows.children[idx] as HTMLElement)
+          : null;
+      if (nextCur !== this.currentLnEl) {
+        this.currentLnEl?.classList.remove("current");
+        nextCur?.classList.add("current");
+        this.currentLnEl = nextCur;
+      }
+    }
 
     // Width only changes when the line count gains a digit past 4.
     const gw = gutterWidth(s.lineCount, cw);
@@ -673,54 +699,11 @@ export class EditorView {
       this.gutterPx = gw;
       this.gutter.style.width = `${gw}px`;
     }
+  }
 
-    this.currentLine.style.top = `${s.head.line * rh}px`;
-
-    const bracketEls: HTMLElement[] = [];
-    for (const pos of s.brackets ?? []) {
-      const text = this.lineText(pos.line);
-      if (text === undefined) continue;
-      const vcol = visualCol(text, pos.col, this.tabWidth);
-      const d = el("div", "bracket");
-      d.style.top = `${pos.line * rh}px`;
-      d.style.left = `${toPixel(0, vcol, this.m).x}px`;
-      d.style.width = `${cw}px`;
-      bracketEls.push(d);
-    }
-    this.brackets.replaceChildren(...bracketEls);
-
-    const wordEls: HTMLElement[] = [];
-    lines.forEach((l, i) => {
-      const line = start + i;
-      for (const [from, to] of l.wordHighlights ?? []) {
-        const vFrom = visualCol(l.text, from, this.tabWidth);
-        const vTo = visualCol(l.text, to, this.tabWidth);
-        if (vTo <= vFrom) continue;
-        const d = el("div", "word-hl");
-        d.style.top = `${line * rh}px`;
-        d.style.left = `${toPixel(0, vFrom, this.m).x}px`;
-        d.style.width = `${(vTo - vFrom) * cw}px`;
-        wordEls.push(d);
-      }
-    });
-    this.wordHls.replaceChildren(...wordEls);
-
-    const matchEls: HTMLElement[] = [];
-    lines.forEach((l, i) => {
-      const line = start + i;
-      for (const [from, to] of l.matches ?? []) {
-        const vFrom = visualCol(l.text, from, this.tabWidth);
-        const vTo = visualCol(l.text, to, this.tabWidth);
-        if (vTo <= vFrom) continue;
-        const d = el("div", "match");
-        d.style.top = `${line * rh}px`;
-        d.style.left = `${toPixel(0, vFrom, this.m).x}px`;
-        d.style.width = `${(vTo - vFrom) * cw}px`;
-        matchEls.push(d);
-      }
-    });
-    this.matches.replaceChildren(...matchEls);
-
+  private paintDiagnostics(): void {
+    const { rowHeight: rh, charWidth: cw } = this.m;
+    const { start, lines } = this.cache;
     const diagEls: HTMLElement[] = [];
     for (const diag of this.diagnostics) {
       if (diag.line < start || diag.line >= start + lines.length) continue;
@@ -739,6 +722,85 @@ export class EditorView {
       diagEls.push(d);
     }
     this.diagsEl.replaceChildren(...diagEls);
+  }
+
+  private paint(s: ViewState): void {
+    const { rowHeight: rh, charWidth: cw } = this.m;
+    const { start, lines } = this.cache;
+    const texts = lines.map((l) => l.text);
+
+    const rowsKey = `${this.cache.key}:${start}:${lines.length}:${rh}:${cw}:${this.tabWidth}`;
+    if (rowsKey !== this.paintedRowsKey) {
+      this.paintedRowsKey = rowsKey;
+      const rowEls: HTMLElement[] = [];
+      const matchEls: HTMLElement[] = [];
+      lines.forEach((l, i) => {
+        const line = start + i;
+        const top = `${line * rh}px`;
+        const row = el("div", "row");
+        fillRow(row, l);
+        row.style.top = top;
+        rowEls.push(row);
+        this.maxCols = Math.max(
+          this.maxCols,
+          visualCol(l.text, Number.POSITIVE_INFINITY, this.tabWidth),
+        );
+        for (const [from, to] of l.matches ?? []) {
+          const vFrom = visualCol(l.text, from, this.tabWidth);
+          const vTo = visualCol(l.text, to, this.tabWidth);
+          if (vTo <= vFrom) continue;
+          const d = el("div", "match");
+          d.style.top = top;
+          d.style.left = `${toPixel(0, vFrom, this.m).x}px`;
+          d.style.width = `${(vTo - vFrom) * cw}px`;
+          matchEls.push(d);
+        }
+      });
+      this.rows.replaceChildren(...rowEls);
+      this.matches.replaceChildren(...matchEls);
+      this.sizeContent(s);
+    }
+
+    this.paintGutter(s);
+    this.currentLine.style.top = `${s.head.line * rh}px`;
+
+    const bracketEls: HTMLElement[] = [];
+    for (const pos of s.brackets ?? []) {
+      const text = this.lineText(pos.line);
+      if (text === undefined) continue;
+      const vcol = visualCol(text, pos.col, this.tabWidth);
+      const d = el("div", "bracket");
+      d.style.top = `${pos.line * rh}px`;
+      d.style.left = `${toPixel(0, vcol, this.m).x}px`;
+      d.style.width = `${cw}px`;
+      bracketEls.push(d);
+    }
+    this.brackets.replaceChildren(...bracketEls);
+
+    const wordEls: HTMLElement[] = [];
+    const activeWord = !s.find ? s.wordUnderCursor : null;
+    lines.forEach((l, i) => {
+      const line = start + i;
+      const ranges =
+        l.wordHighlights && l.wordHighlights.length > 0
+          ? l.wordHighlights
+          : activeWord
+            ? findWordRanges(l.text, activeWord)
+            : [];
+      for (const [from, to] of ranges) {
+        const vFrom = visualCol(l.text, from, this.tabWidth);
+        const vTo = visualCol(l.text, to, this.tabWidth);
+        if (vTo <= vFrom) continue;
+        const d = el("div", "word-hl");
+        d.style.top = `${line * rh}px`;
+        d.style.left = `${toPixel(0, vFrom, this.m).x}px`;
+        d.style.width = `${(vTo - vFrom) * cw}px`;
+        wordEls.push(d);
+      }
+    });
+    this.wordHls.replaceChildren(...wordEls);
+
+    this.paintDiagnostics();
 
     const allSelections: [Pos, Pos][] = [
       [s.anchor, s.head],
@@ -774,7 +836,11 @@ export class EditorView {
     }
     this.extraCursors.replaceChildren(...extraCursorEls);
 
-    this.paintTabs(s);
+    const tabsKey = `${s.generation}|${s.tabs.map((t) => `${t.id}:${t.fileName}:${t.dirty ? 1 : 0}`).join("|")}`;
+    if (tabsKey !== this.paintedTabsKey) {
+      this.paintedTabsKey = tabsKey;
+      this.paintTabs(s);
+    }
 
     this.stFile.textContent = s.fileName;
     this.stModified.textContent = s.dirty ? "modified" : "";
@@ -797,7 +863,6 @@ export class EditorView {
       this.title = title;
       this.opts.onTitle?.(title);
     }
-    this.opts.onState?.(s);
   }
 
   private paintTabs(s: ViewState): void {

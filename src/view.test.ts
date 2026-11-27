@@ -512,3 +512,26 @@ test("diagnostics render underlines and show count in status bar", async () => {
   expect(q(".st-diag")?.textContent).toBe("1E 1W");
   expect(view.nextDiagnostic()?.line).toBe(2);
 });
+
+test("setDiagnostics inside onState does not recurse and cursor moves reuse row DOM nodes", async () => {
+  const fake = new FakeBackend(10);
+  let stateCalls = 0;
+  let view!: EditorView;
+  view = new EditorView(root, fake, {
+    metrics,
+    onState: () => {
+      stateCalls++;
+      view.setDiagnostics([]);
+    },
+  });
+  await view.setViewportSize(800, 600);
+  await view.refresh();
+  expect(stateCalls).toBe(1);
+
+  const firstRowBefore = q(".rows .row");
+  fake.head = { line: 2, col: 3 };
+  await view.dispatch({ type: "move", motion: "down", extend: false });
+  expect(stateCalls).toBe(2);
+  // Same viewport & document version: row DOM nodes must be reused, not rebuilt.
+  expect(q(".rows .row")).toBe(firstRowBefore);
+});
