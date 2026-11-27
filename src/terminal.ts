@@ -95,10 +95,10 @@ function readTheme(): TermTheme {
     s.getPropertyValue(name).trim() || fallback;
   const size = Number.parseFloat(v("--code-size", "13")) || 13;
   return {
-    background: v("--bg", "#0f0f10"),
-    foreground: v("--fg", "#d4d4d4"),
-    cursor: v("--accent", "#7aa2f7"),
-    selectionBackground: "rgba(122, 162, 247, 0.25)",
+    background: v("--bg", "#111113"),
+    foreground: v("--fg", "#f8f8f2"),
+    cursor: v("--accent", "#66d9ef"),
+    selectionBackground: "rgba(102, 217, 239, 0.22)",
     fontFamily: v("--code-font", "Iosevka, monospace"),
     fontSize: size,
   };

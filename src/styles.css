@@ -23,32 +23,31 @@
   --row-h: calc(var(--code-size) * var(--code-line));
   --tab-size: 4;
 
-  /* Dark theme */
-  --bg: #0f0f10;
-  --bg-muted: #161618;
-  --bg-line: rgba(255, 255, 255, 0.03);
-  --border: #232326;
-  --fg: #d4d4d4;
-  --fg-muted: #6b6b70;
-  --fg-dim: #45454a;
-  --accent: #7aa2f7;
-  --selection: color-mix(in srgb, var(--accent) 25%, transparent);
-  --match: color-mix(in srgb, var(--accent) 14%, transparent);
-  --match-border: color-mix(in srgb, var(--accent) 45%, transparent);
+  /* Dark theme (Monokai on off-black) */
+  --bg: #111113;
+  --bg-muted: #18181b;
+  --bg-line: rgba(255, 255, 255, 0.04);
+  --border: #26262a;
+  --fg: #f8f8f2;
+  --fg-muted: #75715e;
+  --fg-dim: #49483e;
+  --accent: #66d9ef;
+  --selection: color-mix(in srgb, var(--accent) 22%, transparent);
+  --match: color-mix(in srgb, #e6db74 18%, transparent);
+  --match-border: color-mix(in srgb, #e6db74 50%, transparent);
 
-  /* Syntax: five desaturated hues. Keywords and strings carry the most color;
-     comments are just muted text. */
-  --syn-keyword: #a99bd6;
-  --syn-string: #9fbf8c;
-  --syn-function: #a9b7c6;
-  --syn-type: #b9ad93;
-  --syn-constant: #c9a08c;
+  /* Syntax: Monokai palette */
+  --syn-keyword: #f92672;
+  --syn-string: #e6db74;
+  --syn-function: #a6e22e;
+  --syn-type: #66d9ef;
+  --syn-constant: #ae81ff;
   --syn-comment: var(--fg-muted);
 
   /* Git diff gutter & badges */
-  --diff-add: #7fa66f;
-  --diff-mod: var(--accent);
-  --diff-del: #c97070;
+  --diff-add: #a6e22e;
+  --diff-mod: #66d9ef;
+  --diff-del: #f92672;
 
   --sidebar-w: 240px;
   --tree-row-h: 22px;
