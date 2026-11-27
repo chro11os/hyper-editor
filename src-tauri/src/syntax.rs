@@ -4,6 +4,7 @@
 
 use crate::buffer::Change;
 use ropey::Rope;
+use serde::Serialize;
 use std::path::Path;
 use std::sync::OnceLock;
 use tree_sitter::{
@@ -113,7 +114,7 @@ fn line_byte_len(rope: &Rope, line: usize) -> usize {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lang {
     Rust,
     Python,
@@ -147,11 +148,35 @@ impl Lang {
             Lang::Markdown => "Markdown",
         }
     }
+
+    pub fn line_comment(self) -> Option<&'static str> {
+        match self {
+            Lang::Rust | Lang::TypeScript | Lang::Tsx | Lang::JavaScript => Some("//"),
+            Lang::Python => Some("#"),
+            Lang::Markdown => None,
+        }
+    }
 }
 
 /// A highlighted run within one line: char columns `from..to` and a class name
 /// the frontend maps to a color (`keyword`, `string`, `comment`, `function`, `type`, `constant`).
 pub type Span = (usize, usize, &'static str);
+
+/// A named code symbol (function, struct, class, heading) extracted from the parse tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Symbol {
+    pub name: String,
+    pub kind: &'static str,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// An enclosing scope header line (function/class/impl) for sticky scroll.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScopeHeader {
+    pub line: usize,
+    pub text: String,
+}
 
 pub struct Syntax {
     lang: Lang,
@@ -290,6 +315,130 @@ impl Syntax {
                 spans
             })
             .collect()
+    }
+
+    /// Extracts top-level and nested symbols (functions, structs, classes, headings)
+    /// directly from the existing tree-sitter AST.
+    pub fn symbols(&self, rope: &Rope) -> Vec<Symbol> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        collect_symbols(tree.root_node(), self.lang, rope, &mut out);
+        out
+    }
+
+    /// Returns up to 3 enclosing scope headers (functions, impls, classes, structs)
+    /// strictly above `line`, outermost first, for sticky scroll.
+    pub fn enclosing_scopes(&self, rope: &Rope, line: usize) -> Vec<ScopeHeader> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut node = tree.root_node();
+        loop {
+            let mut next_child = None;
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                let start_row = child.start_position().row;
+                let end_row = child.end_position().row;
+                if start_row <= line && end_row >= line {
+                    if start_row < line && is_scope_node(self.lang, child.kind()) {
+                        let text = rope
+                            .get_line(start_row)
+                            .map(|l| l.to_string().trim().to_string())
+                            .unwrap_or_default();
+                        if !text.is_empty()
+                            && out.last().is_none_or(|h: &ScopeHeader| h.line != start_row)
+                        {
+                            out.push(ScopeHeader {
+                                line: start_row,
+                                text,
+                            });
+                        }
+                    }
+                    next_child = Some(child);
+                    break;
+                }
+            }
+            match next_child {
+                Some(c) if out.len() < 3 => node = c,
+                _ => break,
+            }
+        }
+        out
+    }
+}
+
+fn is_scope_node(lang: Lang, kind: &str) -> bool {
+    match lang {
+        Lang::Rust => matches!(
+            kind,
+            "function_item" | "impl_item" | "struct_item" | "enum_item" | "trait_item" | "mod_item"
+        ),
+        Lang::Python => matches!(kind, "function_definition" | "class_definition"),
+        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => matches!(
+            kind,
+            "function_declaration"
+                | "method_definition"
+                | "class_declaration"
+                | "interface_declaration"
+        ),
+        Lang::Markdown => false,
+    }
+}
+
+fn collect_symbols(node: Node, lang: Lang, rope: &Rope, out: &mut Vec<Symbol>) {
+    let kind_label = match (lang, node.kind()) {
+        (Lang::Rust, "function_item") => Some(("fn", "name")),
+        (Lang::Rust, "struct_item") => Some(("struct", "name")),
+        (Lang::Rust, "enum_item") => Some(("enum", "name")),
+        (Lang::Rust, "trait_item") => Some(("trait", "name")),
+        (Lang::Rust, "impl_item") => Some(("impl", "type")),
+        (Lang::Python, "function_definition") => Some(("def", "name")),
+        (Lang::Python, "class_definition") => Some(("class", "name")),
+        (Lang::TypeScript | Lang::Tsx | Lang::JavaScript, "function_declaration") => {
+            Some(("fn", "name"))
+        }
+        (Lang::TypeScript | Lang::Tsx | Lang::JavaScript, "method_definition") => {
+            Some(("method", "name"))
+        }
+        (Lang::TypeScript | Lang::Tsx | Lang::JavaScript, "class_declaration") => {
+            Some(("class", "name"))
+        }
+        (Lang::TypeScript | Lang::Tsx, "interface_declaration") => Some(("interface", "name")),
+        (Lang::TypeScript | Lang::Tsx, "type_alias_declaration") => Some(("type", "name")),
+        (Lang::TypeScript | Lang::Tsx, "enum_declaration") => Some(("enum", "name")),
+        (Lang::Markdown, "atx_heading") => Some(("heading", "")),
+        _ => None,
+    };
+
+    if let Some((kind, field)) = kind_label {
+        let target = if field.is_empty() {
+            Some(node)
+        } else {
+            node.child_by_field_name(field)
+        };
+        if let Some(t) = target {
+            let text = rope.byte_slice(t.byte_range()).to_string();
+            let name = text.trim().trim_start_matches('#').trim().to_string();
+            if !name.is_empty() {
+                let start_byte = t.start_byte();
+                let line = rope.byte_to_line(start_byte);
+                let col = rope.byte_to_char(start_byte) - rope.line_to_char(line);
+                out.push(Symbol {
+                    name,
+                    kind,
+                    line,
+                    col,
+                });
+            }
+        }
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_symbols(child, lang, rope, out);
     }
 }
 
@@ -440,6 +589,49 @@ mod tests {
         assert_eq!(
             syn.highlight(b.rope(), 0, 9),
             fresh.highlight(b.rope(), 0, 9)
+        );
+    }
+
+    #[test]
+    fn symbols_extracts_functions_structs_and_headings() {
+        let rust_rope = Rope::from_str("struct App {}\nimpl App {\n    fn run(&self) {}\n}\n");
+        let syms = Syntax::new(Lang::Rust, &rust_rope).symbols(&rust_rope);
+        let pairs: Vec<_> = syms
+            .iter()
+            .map(|s| (s.kind, s.name.as_str(), s.line))
+            .collect();
+        assert_eq!(
+            pairs,
+            [("struct", "App", 0), ("impl", "App", 1), ("fn", "run", 2)]
+        );
+
+        let md_rope = Rope::from_str("# Intro\n\ntext\n## Details\n");
+        let md_syms = Syntax::new(Lang::Markdown, &md_rope).symbols(&md_rope);
+        assert_eq!(md_syms.len(), 2);
+        assert_eq!(md_syms[0].name, "Intro");
+        assert_eq!(md_syms[1].name, "Details");
+    }
+
+    #[test]
+    fn enclosing_scopes_returns_nested_headers() {
+        let src =
+            "impl App {\n    fn run(&self) {\n        let x = 1;\n        let y = 2;\n    }\n}\n";
+        let rope = Rope::from_str(src);
+        let syn = Syntax::new(Lang::Rust, &rope);
+        assert!(syn.enclosing_scopes(&rope, 0).is_empty());
+        let scopes = syn.enclosing_scopes(&rope, 3);
+        assert_eq!(
+            scopes,
+            [
+                ScopeHeader {
+                    line: 0,
+                    text: "impl App {".into()
+                },
+                ScopeHeader {
+                    line: 1,
+                    text: "fn run(&self) {".into()
+                },
+            ]
         );
     }
 }

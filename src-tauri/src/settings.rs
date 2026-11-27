@@ -19,15 +19,17 @@ pub struct Settings {
     pub font_size: f64,
     pub tab_width: usize,
     pub theme: Theme,
+    pub agent_command: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            font_family: "JetBrains Mono, SF Mono, Menlo, Consolas, monospace".into(),
+            font_family: "Iosevka, JetBrains Mono, SF Mono, Menlo, Consolas, monospace".into(),
             font_size: 13.0,
             tab_width: 4,
             theme: Theme::Dark,
+            agent_command: "claude".into(),
         }
     }
 }
@@ -37,6 +39,9 @@ pub fn parse(text: &str) -> Result<Settings, String> {
     let mut s: Settings = serde_json::from_str(text).map_err(|e| e.to_string())?;
     s.tab_width = s.tab_width.clamp(1, 16);
     s.font_size = s.font_size.clamp(6.0, 72.0);
+    if s.agent_command.trim().is_empty() {
+        s.agent_command = "claude".into();
+    }
     Ok(s)
 }
 
@@ -67,15 +72,21 @@ mod tests {
 
     #[test]
     fn empty_object_is_defaults() {
-        assert_eq!(parse("{}").unwrap(), Settings::default());
+        let s = parse("{}").unwrap();
+        assert_eq!(s, Settings::default());
+        assert!(s.font_family.starts_with("Iosevka"));
     }
 
     #[test]
     fn partial_file_keeps_other_defaults() {
-        let s = parse(r#"{ "tabWidth": 2, "theme": "light" }"#).unwrap();
+        let s = parse(
+            r#"{ "tabWidth": 2, "theme": "light", "agentCommand": "claude --model sonnet" }"#,
+        )
+        .unwrap();
         assert_eq!(s.tab_width, 2);
         assert_eq!(s.theme, Theme::Light);
         assert_eq!(s.font_size, 13.0);
+        assert_eq!(s.agent_command, "claude --model sonnet");
     }
 
     #[test]

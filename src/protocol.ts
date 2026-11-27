@@ -16,6 +16,7 @@ export interface FindStatus {
   count: number;
   /** 0-based index of the selected match, or null if the selection isn't a match. */
   current: number | null;
+  rev?: number;
 }
 
 export interface ViewState {
@@ -32,6 +33,12 @@ export interface ViewState {
   language: string | null;
   tabs: TabInfo[];
   find: FindStatus | null;
+  brackets?: [Pos, Pos] | null;
+  selectedChars?: number;
+  externalChange?: boolean;
+  wordUnderCursor?: string | null;
+  indent?: string | null;
+  extraSelections?: [Pos, Pos][];
 }
 
 /** Char columns `from..to` and a highlight class (`keyword`, `string`, ...). */
@@ -40,6 +47,8 @@ export type Span = [number, number, string];
 export interface Line {
   text: string;
   spans: Span[];
+  matches?: [number, number][];
+  wordHighlights?: [number, number][];
 }
 
 export interface Entry {
@@ -62,21 +71,56 @@ export type Motion =
 
 export type Action =
   | { type: "insert"; text: string }
+  | { type: "typeChar"; ch: string }
+  | { type: "newline" }
+  | { type: "indent"; width: number }
+  | { type: "outdent"; width: number }
+  | { type: "toggleComment" }
+  | { type: "moveLinesUp" }
+  | { type: "moveLinesDown" }
+  | { type: "duplicateLines" }
+  | { type: "deleteLines" }
   | { type: "backspace" }
   | { type: "deleteForward" }
+  | { type: "deleteWordLeft" }
+  | { type: "deleteWordRight" }
   | { type: "move"; motion: Motion; extend: boolean }
+  | { type: "page"; lines: number; extend: boolean }
   | { type: "selectAll" }
+  | { type: "collapse" }
+  | { type: "selectNextOccurrence" }
   | { type: "undo" }
   | { type: "redo" }
   | { type: "click"; line: number; col: number; extend: boolean }
-  | { type: "setFind"; query: string; caseSensitive: boolean }
+  | { type: "addCursor"; line: number; col: number }
+  | { type: "selectWord"; line: number; col: number }
+  | { type: "selectLine"; line: number }
+  | {
+      type: "setFind";
+      query: string;
+      caseSensitive: boolean;
+      wholeWord?: boolean;
+      regex?: boolean;
+    }
   | { type: "findNext"; backwards: boolean }
   | { type: "replace"; replacement: string }
   | { type: "replaceAll"; replacement: string }
-  | { type: "closeFind" };
+  | { type: "closeFind" }
+  | { type: "toggleLineEnding" };
 
 /** Things the window does that aren't buffer edits. Handled in main.ts. */
+/** A project search result. `line: null` means the file name matched. */
+export interface Hit {
+  path: string;
+  rel: string;
+  line: number | null;
+  col: number;
+  text: string;
+}
+
 export type Command =
+  | { type: "copy" }
+  | { type: "cut" }
   | { type: "save" }
   | { type: "saveAs" }
   | { type: "open" }
@@ -87,12 +131,72 @@ export type Command =
   | { type: "nextTab" }
   | { type: "prevTab" }
   | { type: "toggleSidebar" }
+  | { type: "toggleSplit" }
   | { type: "findBar"; replace: boolean }
-  | { type: "openSettings" };
+  | { type: "openSettings" }
+  | { type: "globalSearch" }
+  | { type: "commandPalette" }
+  | { type: "goToSymbol" }
+  | { type: "goToDefinition" }
+  | { type: "toggleTerminal" }
+  | { type: "toggleClaude" }
+  | { type: "sendToClaude" }
+  | { type: "agentBar" }
+  | { type: "reloadFile" }
+  | { type: "zoom"; delta: number };
+
+export interface CutResult {
+  text: string;
+  state: ViewState;
+}
+
+export type DiffKind = "added" | "modified" | "deleted";
+
+export interface LineDiff {
+  line: number;
+  kind: DiffKind;
+}
+
+export interface RepoStatus {
+  branch: string | null;
+  files: Record<string, string>;
+}
+
+export interface CodeSymbol {
+  name: string;
+  kind: string;
+  line: number;
+  col: number;
+}
+
+export interface ScopeHeader {
+  line: number;
+  text: string;
+}
+
+export interface Diagnostic {
+  line: number;
+  startCol: number;
+  endCol: number;
+  severity: number;
+  message: string;
+}
+
+export interface DiagnosticsEvent {
+  path: string;
+  items: Diagnostic[];
+}
+
+export interface LspLocation {
+  path: string;
+  line: number;
+  col: number;
+}
 
 /** The Rust side, as seen by the view. Tests swap in a fake. */
 export interface Backend {
   state(): Promise<ViewState>;
   lines(start: number, end: number): Promise<Line[]>;
   edit(action: Action): Promise<ViewState>;
+  scopes?(line: number): Promise<ScopeHeader[]>;
 }

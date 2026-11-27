@@ -137,3 +137,34 @@ test("reopening with an existing query re-runs it", () => {
     { type: "setFind", query: "x", caseSensitive: false },
   ]);
 });
+
+test("show prefills the query from a single-line selection", () => {
+  bar.show(false, "needle");
+  expect(findInput().value).toBe("needle");
+  expect(actions).toEqual([
+    { type: "setFind", query: "needle", caseSensitive: false },
+  ]);
+  actions = [];
+  bar.show(false, "multi\nline");
+  expect(findInput().value).toBe("needle");
+});
+
+test("whole-word and regex toggles resend the query with flags", () => {
+  bar.show(false);
+  type(findInput(), "cat");
+  (parent.querySelector(".fb-word") as HTMLButtonElement).click();
+  expect(actions[actions.length - 1]).toEqual({
+    type: "setFind",
+    query: "cat",
+    caseSensitive: false,
+    wholeWord: true,
+  });
+  (parent.querySelector(".fb-regex") as HTMLButtonElement).click();
+  expect(actions[actions.length - 1]).toEqual({
+    type: "setFind",
+    query: "cat",
+    caseSensitive: false,
+    wholeWord: true,
+    regex: true,
+  });
+});

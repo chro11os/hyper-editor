@@ -1,12 +1,73 @@
 //! Text buffer: a rope plus undo/redo. No Tauri dependency.
 
 use ropey::Rope;
+use std::borrow::Cow;
 use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEnding {
     Lf,
     Crlf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndentStyle {
+    Spaces(usize),
+    Tabs,
+}
+
+/// Guesses a file's indentation style (tabs vs 2/4/8 spaces) from up to the first
+/// 1,000 lines, inspired by VS Code's `indentationGuesser`.
+pub fn detect_indent(text: &str) -> Option<IndentStyle> {
+    let mut tab_lines = 0usize;
+    let mut space_lines = 0usize;
+    let mut diff_counts = [0usize; 9]; // index = space delta (2, 3, 4, 6, 8)
+    let mut prev_spaces: Option<usize> = None;
+
+    for line in text.lines().take(1000) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let bytes = line.as_bytes();
+        if bytes.first() == Some(&b'\t') {
+            tab_lines += 1;
+            prev_spaces = None;
+            continue;
+        }
+        let spaces = bytes.iter().take_while(|&&b| b == b' ').count();
+        if spaces > 0 {
+            space_lines += 1;
+            if let Some(prev) = prev_spaces {
+                let delta = spaces.abs_diff(prev);
+                if matches!(delta, 2 | 3 | 4 | 6 | 8) {
+                    diff_counts[delta] += 1;
+                }
+            } else if matches!(spaces, 2 | 4 | 8) {
+                diff_counts[spaces] += 1;
+            }
+        }
+        prev_spaces = Some(spaces);
+    }
+
+    if tab_lines == 0 && space_lines == 0 {
+        return None;
+    }
+    if tab_lines > space_lines {
+        return Some(IndentStyle::Tabs);
+    }
+    let best = [2usize, 4, 8, 3, 6]
+        .into_iter()
+        .max_by_key(|&w| (diff_counts[w], usize::from(w == 2 || w == 4)))
+        .filter(|&w| diff_counts[w] > 0)
+        .unwrap_or(4);
+    Some(IndentStyle::Spaces(best))
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FindOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub regex: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -42,6 +103,7 @@ pub struct Change {
 pub struct Buffer {
     rope: Rope,
     line_ending: LineEnding,
+    indent_style: Option<IndentStyle>,
     undo: Vec<Group>,
     redo: Vec<Group>,
     open_group: Option<Group>,
@@ -50,8 +112,12 @@ pub struct Buffer {
     changes: Vec<Change>,
 }
 
-fn normalize(text: &str) -> String {
-    text.replace("\r\n", "\n")
+fn normalize(text: &str) -> Cow<'_, str> {
+    if text.contains("\r\n") {
+        Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 impl Buffer {
@@ -66,15 +132,22 @@ impl Buffer {
             Some(i) if text[..i].ends_with('\r') => LineEnding::Crlf,
             _ => LineEnding::Lf,
         };
+        let normalized = normalize(text);
+        let indent_style = detect_indent(&normalized);
         Self {
-            rope: Rope::from_str(&normalize(text)),
+            rope: Rope::from_str(&normalized),
             line_ending,
+            indent_style,
             undo: Vec::new(),
             redo: Vec::new(),
             open_group: None,
             next_id: 1,
             changes: Vec::new(),
         }
+    }
+
+    pub fn indent_style(&self) -> Option<IndentStyle> {
+        self.indent_style
     }
 
     /// Read-only access to the LF-only text, for the syntax highlighter.
@@ -90,19 +163,41 @@ impl Buffer {
     /// Non-overlapping matches of `query` as char ranges, in order.
     /// Plain text, not a regex. An empty query matches nothing.
     pub fn find(&self, query: &str, case_sensitive: bool) -> Vec<Range<usize>> {
+        self.find_with(
+            query,
+            FindOptions {
+                case_sensitive,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Non-overlapping matches of `query` with configurable case sensitivity,
+    /// whole-word boundaries, and regex mode. Invalid regexes return no matches.
+    pub fn find_with(&self, query: &str, opts: FindOptions) -> Vec<Range<usize>> {
         let query = normalize(query);
         if query.is_empty() {
             return Vec::new();
         }
-        // A regex of the escaped query gets Unicode-correct case folding for free.
-        let Ok(re) = regex::RegexBuilder::new(&regex::escape(&query))
-            .case_insensitive(!case_sensitive)
+        let core = if opts.regex {
+            query
+        } else {
+            Cow::Owned(regex::escape(&query))
+        };
+        let pattern = if opts.whole_word {
+            Cow::Owned(format!(r"\b(?:{core})\b"))
+        } else {
+            core
+        };
+        let Ok(re) = regex::RegexBuilder::new(&pattern)
+            .case_insensitive(!opts.case_sensitive)
             .build()
         else {
             return Vec::new();
         };
         let text = self.rope.to_string();
         re.find_iter(&text)
+            .filter(|m| m.start() < m.end())
             .map(|m| self.rope.byte_to_char(m.start())..self.rope.byte_to_char(m.end()))
             .collect()
     }
@@ -119,6 +214,10 @@ impl Buffer {
         self.line_ending
     }
 
+    pub fn set_line_ending(&mut self, ending: LineEnding) {
+        self.line_ending = ending;
+    }
+
     pub fn len_chars(&self) -> usize {
         self.rope.len_chars()
     }
@@ -133,7 +232,7 @@ impl Buffer {
             self.record(Edit {
                 at,
                 removed: String::new(),
-                inserted,
+                inserted: inserted.into_owned(),
             });
         }
         Ok(())
@@ -342,7 +441,8 @@ mod tests {
     fn delete_bad_ranges_error() {
         let mut b = Buffer::from_text("abc");
         assert_eq!(b.delete(2..4), Err(OutOfBounds));
-        #[allow(clippy::reversed_empty_ranges)]
+        // Intentionally testing that reversed ranges are rejected as OutOfBounds.
+        #[expect(clippy::reversed_empty_ranges)]
         let backwards = 2..1;
         assert_eq!(b.delete(backwards), Err(OutOfBounds));
         assert_eq!(b.text(), "abc");
@@ -609,6 +709,43 @@ mod tests {
     }
 
     #[test]
+    fn find_with_whole_word_and_regex() {
+        let b = Buffer::from_text("cat scatter cat_1 cat");
+        assert_eq!(
+            b.find_with(
+                "cat",
+                FindOptions {
+                    whole_word: true,
+                    ..Default::default()
+                }
+            ),
+            [0..3, 18..21]
+        );
+        let b2 = Buffer::from_text("foo12 bar34 baz");
+        assert_eq!(
+            b2.find_with(
+                r"[a-z]+\d+",
+                FindOptions {
+                    regex: true,
+                    ..Default::default()
+                }
+            ),
+            [0..5, 6..11]
+        );
+        // Invalid regex returns no matches instead of panicking.
+        assert!(
+            b2.find_with(
+                "[unclosed",
+                FindOptions {
+                    regex: true,
+                    ..Default::default()
+                }
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
     fn changes_are_recorded_in_bytes_and_points() {
         let mut b = Buffer::from_text("x\ny");
         b.insert(0, "é").unwrap(); // 2 bytes
@@ -659,5 +796,24 @@ mod tests {
         assert_eq!(b.line_len(1), Some(0));
         assert_eq!(b.line_len(2), Some(1));
         assert_eq!(b.line_len(3), None);
+    }
+
+    #[test]
+    fn detect_indent_distinguishes_tabs_two_spaces_and_four_spaces() {
+        assert_eq!(detect_indent("plain\nno indent\n"), None);
+        assert_eq!(
+            detect_indent("fn main() {\n\tlet x = 1;\n\t\tprintln!(\"{x}\");\n}\n"),
+            Some(IndentStyle::Tabs)
+        );
+        assert_eq!(
+            detect_indent("function f() {\n  const a = 1;\n  if (a) {\n    return a;\n  }\n}\n"),
+            Some(IndentStyle::Spaces(2))
+        );
+        assert_eq!(
+            detect_indent(
+                "fn main() {\n    let a = 1;\n    if a > 0 {\n        return;\n    }\n}\n"
+            ),
+            Some(IndentStyle::Spaces(4))
+        );
     }
 }

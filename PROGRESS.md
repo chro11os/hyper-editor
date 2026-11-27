@@ -96,6 +96,16 @@ Tests
 - [x] Release builds for macOS (.dmg, universal), Linux (.deb), Windows (.msi) from CI: `.github/workflows/release.yml` on a `v*` tag, uploads to a draft release. All three built in CI for v0.1.0 (draft release). AppImage dropped (not asked for). Unsigned.
 - [x] Settings file (font, tab width, theme): `settings.json` in the app config dir, opened with Ctrl/Cmd+, and re-applied on save (`settings.rs`, `src/settings.ts`)
 
+## Quality of life (done, needs a manual look)
+
+- [x] Sidebar shows on launch: "Open project" and "New project" when nothing is open; once a project is open, its header has New file, New folder, Open project, New project (`src/sidebar.ts`, `tree::create_file/create_dir`)
+- [x] Project search: CapsLock twice (or Ctrl/Cmd+Shift+F) opens a palette that searches file names and contents; Enter opens the file at the match (`search.rs`, `src/palette.ts`, `capsTapDetector` in `keys.ts`)
+- [x] Editing essentials: copy & cut (`Ctrl/Cmd+C`, `Ctrl/Cmd+X`), double-click word selection & triple-click line selection, word delete (`Ctrl/Alt+Backspace` & `Delete`), `PageUp`/`PageDown` navigation, cached find matches with all-match highlighting on screen, and find-bar prefill from single-line selection (`editor.rs`, `lib.rs`, `src/keys.ts`, `src/view.ts`, `src/findbar.ts`, `src/main.ts`)
+- [x] Daily-driver editing & navigation: auto-indent on `Enter`, smart `Tab`/`Shift+Tab` indent & outdent, `Ctrl/Cmd+/` line comments per language, move/duplicate/delete lines (`Alt+Up`/`Down`, `Alt+Shift+Down`, `Ctrl/Cmd+Shift+K`), matching bracket highlights, Go to Line (`:line[:col]` in palette + `Ctrl/Cmd+P` + status bar click), canonicalized open-tab deduplication, double-click empty tab bar for new tab, and resizable sidebar (`editor.rs`, `syntax.rs`, `lib.rs`, `src/keys.ts`, `src/view.ts`, `src/palette.ts`, `src/main.ts`)
+- [x] Quality of life polish: Iosevka default font, monochrome SVG UI icons (`src/icons.ts`), Smart Home, `Escape` selection collapse, `Ctrl/Cmd+D` select word / next occurrence, whole-word (`ab`) and regex (`.*`) find/replace, status bar selection count & clickable `LF`/`CRLF` toggle, zoom shortcuts (`Ctrl/Cmd+=`, `-`, `0`), sidebar Refresh & Collapse-all buttons, session persistence (`src/session.ts`), and CLI file/folder launch arguments (`lib.rs`)
+- [x] UI streamlining, integrated terminal, and Claude support: `portable-pty` backend (`terminal.rs`), xterm.js bottom dock (`src/terminal.ts`) with resizable height & multiple Shell/Claude tabs (`Ctrl/Cmd+\``, `Ctrl/Cmd+Shift+L`), Send Selection/File to Claude (`Ctrl/Cmd+Shift+E`), `>` Command Palette (`Ctrl/Cmd+Shift+P`), streamlined sidebar header, and status-bar Terminal/Claude triggers
+- [x] Minimal agentic coding editor: live disk auto-reload for clean open files & external-change conflict banner for dirty files (`file.rs`, `lib.rs`), git diff gutter markers + sidebar modified badges + status bar branch (`git.rs`, `src/view.ts`, `src/sidebar.ts`), `Ctrl/Cmd+K` inline agent prompt bar (`src/agentbar.ts`), configurable `agentCommand` in `settings.json`, and Next/Previous Git Change navigation
+
 ## Later (not planned yet)
 
 LSP client, split panes, plugins. Pick these up once M7 ships.

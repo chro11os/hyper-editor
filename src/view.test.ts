@@ -8,7 +8,7 @@ import type {
   TabInfo,
   ViewState,
 } from "./protocol";
-import { EditorView, windowTitle } from "./view";
+import { EditorView, isCommand, windowTitle } from "./view";
 import { gutterWidth } from "./viewport";
 
 /**
@@ -185,6 +185,20 @@ test("status bar shows 1-based position, line ending and language", async () => 
   expect(text).toContain("CRLF");
   expect(text).toContain("UTF-8");
   expect(text).toContain("Python");
+
+  // Clicking line ending dispatches toggleLineEnding.
+  (q(".st-eol") as HTMLElement).click();
+  await view.refresh();
+  expect(fake.actions).toContainEqual({ type: "toggleLineEnding" });
+});
+
+test("status bar shows selected character count when text is selected", async () => {
+  const fake = new FakeBackend(2);
+  const origView = fake.view.bind(fake);
+  fake.view = () => ({ ...origView(), selectedChars: 12 });
+  const view = new EditorView(root, fake, { metrics });
+  await view.refresh();
+  expect(q(".st-pos")?.textContent).toContain("12 selected");
 });
 
 describe("tabs (M5)", () => {
@@ -265,7 +279,7 @@ describe("syntax highlighting (M6)", () => {
   });
 });
 
-test("tab width setting changes what Tab inserts", async () => {
+test("tab width setting changes what Tab dispatches", async () => {
   const fake = new FakeBackend(1);
   const view = new EditorView(root, fake, { metrics });
   await view.refresh();
@@ -273,5 +287,228 @@ test("tab width setting changes what Tab inserts", async () => {
   const input = q("textarea") as HTMLTextAreaElement;
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
   await view.refresh();
-  expect(fake.actions).toContainEqual({ type: "insert", text: "  " });
+  expect(fake.actions).toContainEqual({ type: "indent", width: 2 });
+});
+
+test("Ctrl+Shift+F routes globalSearch to onCommand, not backend.edit", async () => {
+  expect(isCommand({ type: "globalSearch" })).toBe(true);
+  const commands: Command[] = [];
+  const fake = new FakeBackend(1);
+  const view = new EditorView(root, fake, {
+    metrics,
+    onCommand: (c) => commands.push(c),
+  });
+  await view.refresh();
+  const input = q("textarea") as HTMLTextAreaElement;
+  input.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "F",
+      code: "KeyF",
+      ctrlKey: true,
+      shiftKey: true,
+    }),
+  );
+  await view.refresh();
+  expect(commands).toContainEqual({ type: "globalSearch" });
+  expect(fake.actions).toEqual([]);
+});
+
+test("double-click dispatches selectWord and triple-click dispatches selectLine", async () => {
+  const fake = new FakeBackend(5);
+  const view = new EditorView(root, fake, { metrics });
+  await view.setViewportSize(800, 600);
+  await view.refresh();
+  const content = q(".content") as HTMLElement;
+  content.dispatchEvent(
+    new MouseEvent("mousedown", {
+      button: 0,
+      detail: 2,
+      clientX: 24,
+      clientY: 25,
+    }),
+  );
+  content.dispatchEvent(
+    new MouseEvent("mousedown", {
+      button: 0,
+      detail: 3,
+      clientX: 24,
+      clientY: 45,
+    }),
+  );
+  await view.refresh();
+  expect(fake.actions).toEqual([
+    { type: "selectWord", line: 1, col: 2 },
+    { type: "selectLine", line: 2 },
+  ]);
+});
+
+test("find matches on visible lines render in the matches layer", async () => {
+  const fake = new FakeBackend(2);
+  fake.lines = async () => [
+    {
+      text: "foo bar foo",
+      spans: [],
+      matches: [
+        [0, 3],
+        [8, 11],
+      ],
+    },
+    { text: "baz", spans: [], matches: [] },
+  ];
+  const view = new EditorView(root, fake, { metrics });
+  await view.setViewportSize(800, 600);
+  await view.refresh();
+  const matches = [
+    ...root.querySelectorAll(".matches .match"),
+  ] as HTMLElement[];
+  expect(matches.length).toBe(2);
+  expect(matches[0].style.width).toBe(`${3 * 8}px`);
+  expect(matches[1].style.left).toBe(`${8 + 8 * 8}px`);
+});
+
+test("matching brackets render in the brackets layer", async () => {
+  const fake = new FakeBackend(1);
+  fake.lines = async () => [{ text: "(ab)", spans: [] }];
+  const origView = fake.view.bind(fake);
+  fake.view = () => ({
+    ...origView(),
+    brackets: [
+      { line: 0, col: 0 },
+      { line: 0, col: 3 },
+    ],
+  });
+  const view = new EditorView(root, fake, { metrics });
+  await view.setViewportSize(800, 600);
+  await view.refresh();
+  const brackets = [
+    ...root.querySelectorAll(".brackets .bracket"),
+  ] as HTMLElement[];
+  expect(brackets.length).toBe(2);
+  expect(brackets[0].style.left).toBe("8px");
+  expect(brackets[1].style.left).toBe(`${8 + 3 * 8}px`);
+});
+
+test("double-clicking empty space in the tabbar requests a new tab", async () => {
+  const commands: Command[] = [];
+  const view = new EditorView(root, new FakeBackend(1), {
+    metrics,
+    onCommand: (c) => commands.push(c),
+  });
+  await view.refresh();
+  const tabbar = q(".tabbar") as HTMLElement;
+  tabbar.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  expect(commands).toContainEqual({ type: "newTab" });
+  const newBtn = q(".tab-new") as HTMLButtonElement;
+  expect(newBtn.querySelector("svg")).not.toBeNull();
+  newBtn.click();
+  expect(commands.filter((c) => c.type === "newTab").length).toBe(2);
+});
+
+test("git diff markers appear on gutter line numbers and branch shows in status bar", async () => {
+  const view = new EditorView(root, new FakeBackend(5), { metrics });
+  await view.setViewportSize(800, 600);
+  await view.refresh();
+  view.setBranch("main");
+  view.setDiffs([
+    { line: 0, kind: "added" },
+    { line: 2, kind: "modified" },
+  ]);
+  expect(q(".st-branch")?.textContent).toBe("main");
+  const lns = [...root.querySelectorAll(".gutter .ln")];
+  expect(lns[0].classList.contains("diff-added")).toBe(true);
+  expect(lns[1].classList.contains("diff-added")).toBe(false);
+  expect(lns[2].classList.contains("diff-modified")).toBe(true);
+});
+
+test("word highlights render under text and pair typing dispatches typeChar", async () => {
+  const fake = new FakeBackend(1);
+  fake.lines = async () => [
+    {
+      text: "foo + foo",
+      spans: [],
+      wordHighlights: [
+        [0, 3],
+        [6, 9],
+      ],
+    },
+  ];
+  const view = new EditorView(root, fake, { metrics });
+  await view.setViewportSize(800, 600);
+  await view.refresh();
+  const hls = [...root.querySelectorAll(".word-hls .word-hl")] as HTMLElement[];
+  expect(hls.length).toBe(2);
+  expect(hls[0].style.width).toBe(`${3 * 8}px`);
+  expect(hls[1].style.left).toBe(`${8 + 6 * 8}px`);
+
+  const input = q(".input") as HTMLTextAreaElement;
+  input.value = "(";
+  input.dispatchEvent(new Event("input"));
+  await view.refresh();
+  expect(fake.actions).toContainEqual({ type: "typeChar", ch: "(" });
+});
+
+test("sticky scroll shows enclosing scopes when scrolled and jumps on click", async () => {
+  const fake = new FakeBackend(100);
+  fake.language = "Rust";
+  const view = new EditorView(
+    root,
+    {
+      state: () => fake.state(),
+      lines: (s, e) => fake.lines(s, e),
+      edit: (a) => fake.edit(a),
+      scopes: async () => [{ line: 2, text: "fn run(&self) {" }],
+    },
+    { metrics },
+  );
+  await view.setViewportSize(800, 600);
+  await view.refresh();
+  await view.scrollTo(200);
+  await Promise.resolve();
+  const stickyRow = q(".sticky-row") as HTMLButtonElement;
+  expect(stickyRow.textContent).toBe("fn run(&self) {");
+  stickyRow.click();
+  await view.refresh();
+  expect(fake.actions).toContainEqual({
+    type: "click",
+    line: 2,
+    col: 0,
+    extend: false,
+  });
+});
+
+test("extra cursors render and status bar shows cursor count", async () => {
+  const fake = new FakeBackend(5);
+  const origView = fake.view.bind(fake);
+  fake.view = () => ({
+    ...origView(),
+    extraSelections: [
+      [
+        { line: 1, col: 0 },
+        { line: 1, col: 4 },
+      ],
+      [
+        { line: 2, col: 0 },
+        { line: 2, col: 4 },
+      ],
+    ],
+  });
+  const view = new EditorView(root, fake, { metrics });
+  await view.setViewportSize(800, 600);
+  await view.refresh();
+  expect(count(".extra-cursors .cursor.extra")).toBe(2);
+  expect(q(".st-pos")?.textContent).toContain("3 cursors");
+});
+
+test("diagnostics render underlines and show count in status bar", async () => {
+  const view = new EditorView(root, new FakeBackend(5), { metrics });
+  await view.setViewportSize(800, 600);
+  await view.refresh();
+  view.setDiagnostics([
+    { line: 0, startCol: 0, endCol: 4, severity: 1, message: "boom" },
+    { line: 2, startCol: 1, endCol: 3, severity: 2, message: "careful" },
+  ]);
+  expect(count(".diagnostics .diag-error")).toBe(1);
+  expect(count(".diagnostics .diag-warn")).toBe(1);
+  expect(q(".st-diag")?.textContent).toBe("1E 1W");
+  expect(view.nextDiagnostic()?.line).toBe(2);
 });

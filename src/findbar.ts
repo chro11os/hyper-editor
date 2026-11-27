@@ -1,5 +1,6 @@
 // Find / replace bar. Holds only the query text; matching happens in Rust.
 
+import { icon } from "./icons";
 import type { Action, ViewState } from "./protocol";
 
 export interface FindTarget {
@@ -24,10 +25,14 @@ export class FindBar {
   readonly el: HTMLElement;
   isOpen = false;
   private caseSensitive = false;
+  private wholeWord = false;
+  private regex = false;
   private find: HTMLInputElement;
   private replace: HTMLInputElement;
   private replaceRow: HTMLElement;
   private caseBtn: HTMLButtonElement;
+  private wordBtn: HTMLButtonElement;
+  private regexBtn: HTMLButtonElement;
   private count: HTMLElement;
 
   constructor(
@@ -45,11 +50,25 @@ export class FindBar {
     this.caseBtn = el("button", "fb-btn fb-case", findRow, "Aa");
     this.caseBtn.title = "Match case";
     this.caseBtn.setAttribute("aria-pressed", "false");
-    const prev = el("button", "fb-btn", findRow, "Prev");
-    const next = el("button", "fb-btn", findRow, "Next");
+    this.wordBtn = el("button", "fb-btn fb-word", findRow, "ab");
+    this.wordBtn.title = "Whole word";
+    this.wordBtn.setAttribute("aria-pressed", "false");
+    this.regexBtn = el("button", "fb-btn fb-regex", findRow, ".*");
+    this.regexBtn.title = "Use regex";
+    this.regexBtn.setAttribute("aria-pressed", "false");
+    const prev = el("button", "fb-btn fb-icon", findRow);
+    prev.title = "Previous match";
+    prev.setAttribute("aria-label", "Previous match");
+    prev.append(icon("arrowUp", 13));
+    const next = el("button", "fb-btn fb-icon", findRow);
+    next.title = "Next match";
+    next.setAttribute("aria-label", "Next match");
+    next.append(icon("arrowDown", 13));
     this.count = el("span", "fb-count", findRow);
-    const close = el("button", "fb-btn fb-close", findRow, "×");
+    const close = el("button", "fb-btn fb-icon fb-close", findRow);
+    close.title = "Close find";
     close.setAttribute("aria-label", "Close find");
+    close.append(icon("close", 13));
 
     this.replaceRow = el("div", "fb-row fb-replace-row", this.el);
     this.replace = el("input", "fb-replace", this.replaceRow);
@@ -85,6 +104,16 @@ export class FindBar {
       this.caseBtn.setAttribute("aria-pressed", String(this.caseSensitive));
       this.sendQuery();
     });
+    this.wordBtn.addEventListener("click", () => {
+      this.wholeWord = !this.wholeWord;
+      this.wordBtn.setAttribute("aria-pressed", String(this.wholeWord));
+      this.sendQuery();
+    });
+    this.regexBtn.addEventListener("click", () => {
+      this.regex = !this.regex;
+      this.regexBtn.setAttribute("aria-pressed", String(this.regex));
+      this.sendQuery();
+    });
     prev.addEventListener("click", () => this.step(true));
     next.addEventListener("click", () => this.step(false));
     close.addEventListener("click", () => this.hide());
@@ -98,10 +127,17 @@ export class FindBar {
   }
 
   /** Opens the bar (with the replace row if asked) and focuses the query. */
-  show(replace: boolean): void {
+  show(replace: boolean, initialQuery?: string): void {
     this.el.hidden = false;
     this.replaceRow.hidden = !replace;
     this.isOpen = true;
+    if (
+      initialQuery &&
+      !initialQuery.includes("\n") &&
+      !initialQuery.includes("\r")
+    ) {
+      this.find.value = initialQuery;
+    }
     this.find.focus();
     this.find.select();
     if (this.find.value) this.sendQuery();
@@ -132,6 +168,8 @@ export class FindBar {
       type: "setFind",
       query: this.find.value,
       caseSensitive: this.caseSensitive,
+      ...(this.wholeWord ? { wholeWord: true } : {}),
+      ...(this.regex ? { regex: true } : {}),
     });
   }
 

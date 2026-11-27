@@ -2,6 +2,95 @@
 
 Newest first.
 
+## 2026-11-27 (18)
+
+- Phases A, B, and C from the VS Code OSS → hyper roadmap:
+  - **Phase A (Instant Polish & Agent Flow)**:
+    - Clickable `file:line:col` links in Terminal & Claude (`src/terminal.ts` `findFileLinks` + xterm `registerLinkProvider`, wired to `openHit` in `src/main.ts`).
+    - Recent files in `Ctrl/Cmd+P` (`src/session.ts` `recentFiles` + `recordRecentFile`, shown on empty palette query in `src/palette.ts`).
+    - Tree-sitter Go to Symbol (`Syntax::symbols` in `src-tauri/src/syntax.rs`, `symbols` command in `lib.rs`, `@` palette mode and `Ctrl/Cmd+R` shortcut).
+    - Sidebar **Changed files only** filter toggle + file/folder rename (`F2`) and delete (`Delete`) (`tree::rename_path`, `tree::delete_path`, `src/sidebar.ts`, `src/main.ts`).
+  - **Phase B (Daily-Driver Editing & Git)**:
+    - Auto-closing pairs, surround-selection, skip-over, and pair-backspace (`Editor::type_char`, `Action::TypeChar`) + visible word-occurrence highlighting (`Editor::word_under_cursor`, `Line::word_highlights`, `.word-hl` layer).
+    - `.gitignore`-aware file tree and project search via the `ignore` crate (`src-tauri/src/search.rs`, `src-tauri/src/tree.rs`), removing both `ponytail:` skip-list limits.
+    - Per-file indentation auto-detection (`Buffer::detect_indent`, `IndentStyle`, status bar `Tabs` / `Spaces: N`, tab-aware `Editor::indent`).
+    - Git diff review & revert (`git::diff_text`, `git::revert_file`, `new_scratch`, `>Review Git Diff`, `>Revert File to HEAD`) + Tree-sitter sticky scroll (`Syntax::enclosing_scopes`, `scopes`, `.sticky-scroll` header).
+  - **Phase C (Power Features)**:
+    - True multi-cursor editing (`Editor::extra: Vec<Selection>`, `Ctrl/Cmd+D` adds next occurrence, `Alt+Click` via `Action::AddCursor`, single-undo-group multi-cursor insert/delete/motion, `Escape` collapses, `.extra-cursors` rendering and cursor count in status bar).
+    - Lightweight Rust LSP client (`src-tauri/src/lsp.rs` — zero Tauri dep, JSON-RPC 2.0 stdio framing, auto-discovers `rust-analyzer` / `typescript-language-server` / `pyright-langserver`, emits `"lsp-diagnostics"`, supports `F12` Go to Definition, hover, red/amber diagnostic underlines, `>Next Diagnostic`, and `>Send Diagnostics to Claude`).
+    - Side-by-side split editor pane (`src/split.ts`, `Ctrl/Cmd+\`, `tab_lines` Tauri command, syntax-highlighted second open tab with selector dropdown).
+- Tests: Rust 173 (13 new across `syntax`, `tree`, `search`, `buffer`, `editor`, `lsp`), TS 114 (10 new across `terminal`, `session`, `palette`, `sidebar`, `view`, `split`).
+- Verified: `bun run fix`, `bun run lint` (Biome 0 warnings, `tsc --noEmit`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`), `cargo clippy --all-targets --all-features --locked -- -D warnings -W clippy::perf`, `bun run test`, and `bun run build` all clean.
+
+## 2026-11-27 (17)
+
+- Minimal agentic coding editor features.
+  - Live disk sync (`file.rs`, `lib.rs`): `Document` tracks `disk_mtime` and `external_change`. `sync_from_disk` automatically reloads clean open buffers when an external agent modifies them on disk (preserving cursor position and rebuilding syntax highlighting), while dirty buffers flag `external_change` with a clickable `"changed on disk — reload"` indicator in the status bar (`sync_disk`, `reload_active`). Polls on window focus and every 1.5s while the terminal/agent panel is open.
+  - Git diff & repo status (`src-tauri/src/git.rs`): parses `git status --porcelain=v1 -b` and `git diff HEAD --unified=0` off the main thread (with `CREATE_NO_WINDOW` on Windows). Renders subtle 2px added/modified/deleted gutter bars in `src/view.ts`, `M`/`A`/`?` badges on changed files and folders in `src/sidebar.ts`, and the active branch in the status bar, plus `>Next Git Change` / `>Previous Git Change` commands.
+  - Inline agent prompt bar (`src/agentbar.ts`): `Ctrl/Cmd+K` opens a 1-line inline bar showing the active file and line range (`src/main.ts:12-28`) and submits `@rel/path:lines <prompt>` directly into the agent PTY session.
+  - Configurable agent CLI (`settings.rs`, `terminal.rs`): added optional `agentCommand` in `settings.json` (defaults to `"claude"`), allowing custom flags or alternative agent CLIs.
+- Tests: Rust 160 (4 new: `file::tests::sync_from_disk_reloads_clean_file_and_flags_dirty_conflict`, `tests::sync_disk_reloads_clean_tab_and_rehighlights`, `git::tests::parse_porcelain_extracts_branch_and_file_badges`, `git::tests::parse_unified_diff_classifies_added_modified_and_deleted_hunks`, plus `agentCommand` in `settings::tests`). TS 104 (4 new: `agentbar.test.ts` 2, `view.test.ts` git diff gutter & branch, `sidebar.test.ts` git badges, plus `Ctrl/Cmd+K` in `keys.test.ts`). TDD: new tests failed first, then passed.
+- Verified: `bun run fix`, `bun run lint`, `cargo clippy --all-targets --all-features --locked -- -D warnings -W clippy::perf`, `bun run test`, and `bun run build` all clean.
+
+## 2026-11-27 (16)
+
+- UI streamlining, integrated terminal support, and Claude support.
+  - Integrated PTY terminal (`src-tauri/src/terminal.rs`): cross-platform `portable-pty` session manager (PowerShell/pwsh/cmd on Windows, `$SHELL` on Unix) with UTF-8 boundary-safe streaming, resize, and clean child teardown on drop. Tauri commands `term_spawn`, `term_write`, `term_resize`, `term_close`, `claude_available`, emitting `"term-event"`.
+  - Claude Code CLI support: dedicated **Claude** tabs (`Ctrl/Cmd+Shift+L` or status bar / panel button) launching `claude` in the current project root, with a helpful install hint if `claude` is not found on `PATH`. **Send Selection or File to Claude** (`Ctrl/Cmd+Shift+E` or panel send button) opens/focuses Claude and injects `@relative/path:start-end ` (or selected text for untitled buffers).
+  - Bottom dock UI (`src/terminal.ts`): `@xterm/xterm` + `@xterm/addon-fit` synced with CSS theme/font/zoom tokens, multi-tab Shell & Claude sessions, hairline top drag handle to resize (100–600px, persisted in `session.ts`), and terminal-safe shortcut filtering so shell Ctrl keys (`Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, etc.) pass through cleanly.
+  - UI streamlining: added `>` Command Palette mode (`Ctrl/Cmd+Shift+P`) with keyboard shortcuts for all workspace/panel/theme/zoom actions; decluttered the sidebar header to 4 workspace-local icons (`New file`, `New folder`, `Refresh`, `Collapse all`); added plain-text `Terminal` and `Claude` triggers in the status bar.
+- Tests: Rust 156 (4 new in `terminal::tests`, including live PTY shell spawn/resize/echo round-trip). TS 100 (7 new: `terminal.test.ts` 5, command palette `>` mode 1, terminal/Claude/commandPalette shortcuts 1, plus `panelHeight` persistence in `session.test.ts`). TDD: all new tests failed first, then passed.
+- Verified: `bun run fix`, `bun run test`, `bun run lint`, `cargo clippy --all-targets --all-features --locked -- -D warnings -W clippy::perf`, and `bun run build` all clean.
+
+## 2026-11-27 (15)
+
+- Quality of life pass.
+  - Default code font changed to **Iosevka** (with JetBrains Mono / SF Mono / Menlo / Consolas fallbacks) in `settings.rs` and `styles.css`.
+  - UI icons: added `src/icons.ts` (minimal 16×16 monochrome SVG line icons) wired into sidebar empty-state buttons, folder chevrons & file-type icons, tab close & new-tab (`+`) button, find bar Prev/Next/Close buttons, and search palette input/result rows.
+  - Smart Home (`Motion::LineStart` toggles between first non-whitespace char and col 0), `Escape` collapses selection (`Action::Collapse`), and `Ctrl/Cmd+D` selects the word under cursor or advances to the next occurrence (`Action::SelectNextOccurrence`).
+  - Whole-word (`ab`) and regex (`.*`) search & replace: `FindOptions` in `buffer.rs` + `Buffer::find_with`, `Editor::find_next_with`/`replace_next_with`/`replace_all_with`, and toggle buttons in `src/findbar.ts`.
+  - Status bar QoL: shows `(N selected)` next to cursor position when text is selected (`ViewState.selected_chars`), and clicking `LF`/`CRLF` toggles the document's line ending (`Action::ToggleLineEnding`), tracked in `Document::is_dirty`.
+  - Zoom shortcuts: `Ctrl/Cmd+=`, `Ctrl/Cmd+-`, and `Ctrl/Cmd+0` adjust `--code-size` (6–72px) and remeasure char metrics live.
+  - Sidebar & session QoL: added **Refresh** and **Collapse all** header buttons, `src/session.ts` persists last project folder + sidebar width/visibility, and `App::open_startup_args` / `startup_folder` opens files and folders passed as CLI arguments.
+- Tests: Rust 152 (8 new: Iosevka default, smart home, select_next_occurrence, collapse/selectNextOccurrence actions, whole-word & regex find 2, line-ending dirty tracking & toggle 2, CLI startup args 1). TS 93 (7 new: icons 2, Escape/Ctrl+D keys, zoom keys, whole-word/regex findbar, status bar selection count & EOL click, session persistence 2, plus sidebar refresh/collapse-all assertions). TDD: all new tests failed first, then passed.
+- Verified: `bun run fix`, `bun run test`, `bun run lint`, `cargo clippy --all-targets --all-features --locked -- -D warnings -W clippy::perf`, and `bun run build` all clean.
+
+## 2026-11-27 (14)
+
+- Daily-driver editing, navigation, and workspace polish.
+  - Auto-indent & smart indentation: `Editor::newline` copies leading whitespace up to the cursor; `Editor::indent` inserts `tabWidth` spaces on single-line cursors or indents all touched lines of a multi-line selection in one undo step; `Editor::outdent` (`Shift+Tab`) removes up to `tabWidth` leading spaces or one tab from touched lines.
+  - Line comment toggling (`Ctrl/Cmd+/`): `Lang::line_comment` in `syntax.rs` (`//` for Rust/TS/TSX/JS, `#` for Python) + `Editor::toggle_comment` comments at the common minimum indent or uncomments when all non-empty touched lines are commented.
+  - Line manipulation: `Editor::move_selected_lines` (`Alt+Up`/`Alt+Down`), `Editor::duplicate_lines` (`Alt+Shift+Down`), and `Editor::delete_lines` (`Ctrl/Cmd+Shift+K`), all single-undo-step and selection-preserving.
+  - Matching bracket highlighting: `Editor::matching_brackets` scans `()` / `[]` / `{}` (capped at 50,000 chars) and exposes `ViewState.brackets`, rendered in a `.brackets` layer in `src/view.ts`.
+  - Go to Line & quick open: `Ctrl/Cmd+P` opens the palette; typing `:line` or `:line:col` jumps directly without requiring an open project; clicking `Ln X, Col Y` in the status bar opens the palette prefilled with `:`; `SearchPalette.hide` now clears pending debounce timers and invalidates in-flight responses.
+  - Workspace polish: canonicalized path comparison in `App::open` (removes the path-dedupe `ponytail:` limit), double-clicking empty space in the tab bar opens a new tab, `EditorView.scrolls` prunes closed tabs, and a drag handle resizes the sidebar (140–500px).
+- Tests: Rust 144 (11 new: newline/indent/outdent 3, toggle_comment 2, move/duplicate/delete lines 3, matching brackets 2, canonical path dedupe 1). TS 86 (6 new: comment/line-manipulation/Ctrl+P keys, Go to Line palette, bracket layer, tabbar double-click). TDD: all new tests failed first, then passed.
+- Verified: `bun run fix`, `bun run test`, `bun run lint`, `cargo clippy --all-targets --all-features --locked -- -D warnings -W clippy::perf`, and `bun run build` all clean.
+
+## 2026-11-27 (13)
+
+- Bug fix + editing essentials + Rust best-practices polish.
+  - Fixed: `Ctrl/Cmd+Shift+F` (`globalSearch`) was missing from `COMMANDS` in `src/view.ts`, causing it to dispatch to Rust's `edit` instead of opening the project search palette. Replaced the `Set` with an exhaustively typed `Record<Command["type"], true>` (`COMMAND_TYPES`) so new commands cannot be missed at compile time.
+  - Copy & cut: `Editor::cut`, `App::selected_text`/`App::cut`, Tauri commands `copy` and `cut`, `Ctrl/Cmd+C` and `Ctrl/Cmd+X` in `keys.ts` and `main.ts` (preserving native copy/cut inside find bar and search palette inputs).
+  - Mouse selection: double-click selects the word/run without crossing newlines (`Editor::select_word_at`), triple-click selects the full line (`Editor::select_line_at`), wired via `Action::SelectWord` and `Action::SelectLine` in `src/view.ts`.
+  - Keyboard navigation & editing: `Ctrl/Alt+Backspace` (`deleteWordLeft`), `Ctrl/Alt+Delete` (`deleteWordRight`), and `PageUp`/`PageDown` (`Action::Page` using viewport row count, preserving `goal_col`).
+  - Find improvements: cached find matches in `App` keyed by `(tab_id, version, query, case_sensitive)` (removes the full-file rescan `ponytail:` limit and uses binary search for `current`), projected visible matches onto `Line.matches` and rendered them in a `.matches` layer under `.selection`, and prefilled the find bar from a single-line selection.
+  - Rust best practices: zero-copy `Cow<'_, str>` in `buffer::normalize`, `map_or_else` in `lib::file_name` to avoid eager `"untitled"` allocations, borrowing `self.path` in `Document::save`, and `#[expect]` over `#[allow]` for test clippy overrides.
+- Tests: Rust 133 (10 new: cut 2, copy/cut app sync 1, select_word/select_line 3, delete_word/page 3, visible find matches 1). TS 80 (7 new: `globalSearch` routing, copy/cut keys, word-delete & page keys, double/triple click, findbar prefill, visible match layer). TDD: new tests failed first, then passed.
+- Verified: `bun run test`, `bun run lint` (Biome, tsc, rustfmt, clippy `-D warnings`), and `cargo clippy --all-targets --all-features --locked -- -D warnings -W clippy::perf` all clean.
+
+## 2026-11-27 (12)
+
+- Quality of life features.
+  - Sidebar is visible on launch. With no project open it shows "Open project" and "New project". With one open, the header has icon buttons: New file, New folder, Open project, New project. New project and New folder use the native save dialog to pick a name and location, then create the folder; New file creates an empty file (never overwrites) and opens it. `FileTree.refresh()` re-lists open folders afterwards.
+  - Project search palette: CapsLock twice within 400ms (Caps Lock ends where it started), or Ctrl/Cmd+Shift+F. Searches file names first, then file contents, case-insensitive, max 200 results. Arrows + Enter or click opens the file and puts the cursor on the match. Typing is debounced 120ms and stale responses are dropped.
+  - Rust: `search.rs` walks the project (skips `.git`, `node_modules`, `target`, `dist`; skips binary files and files over 1 MB; doesn't follow symlinked folders). New commands `search` (async, off the main thread), `create_file`, `create_dir`.
+  - Ctrl/Cmd+Shift+F now opens project search instead of the find bar (Ctrl/Cmd+F still opens the find bar).
+  - Fixed: the 1100×720 default window size from entry 11 never applied (the config edit missed); it does now.
+- Known limits (`ponytail:`): search uses a fixed skip list, not .gitignore.
+- Tests: Rust 123 (8 new: 6 search, 2 create). TS 73 (13 new: CapsLock double tap 3 + shortcut, palette 7, sidebar buttons/refresh 2; one sidebar test reworded). TDD: new tests failed against stubs first.
+- Verified by eye: the empty-state sidebar and the new window size in `bun run tauri dev`. Not verified: the palette and CapsLock in the running app (synthetic key presses didn't reach the window).
+
 ## 2026-11-26 (11)
 
 - M7 done: release setup.

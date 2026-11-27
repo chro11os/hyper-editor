@@ -43,18 +43,37 @@ Each layer only calls the one below it. None of the core modules depend on Tauri
 - `highlight(start, end)` runs the grammar's highlights query only over those lines. Capture names map to six classes (keyword, string, comment, function, type, constant). Outer nodes paint first and inner nodes over them, and for the same node the first pattern wins. The output is char-column spans per line.
 - Grammars and compiled queries are built once per language (`OnceLock`).
 
+### `search.rs`: project search
+
+- `search(root, query, limit)` walks the project using the `ignore` crate (respecting `.gitignore`, `.git/info/exclude`, and global gitignore, plus skipping `.git`/`node_modules`/`target`/`dist`) and returns file-name hits (shortest path first), then line hits in walk order. Case-insensitive plain text (escaped regex), char columns. Skips binary files and files over 1 MB, and doesn't follow symlinked folders. The Tauri command runs it on a blocking thread.
+
 ### `settings.rs`: user settings
 
 - `settings.json` in the app config dir. `parse` fills missing keys with defaults, clamps `tabWidth` (1–16) and `fontSize` (6–72), and ignores unknown keys. A missing file means defaults; `ensure` writes them so the file can be opened. The frontend applies the result as CSS custom properties (`src/settings.ts`).
 
 ### `tree.rs`: file tree
 
-- `list_dir` returns one directory level: folders first, then case-insensitive names, without `.git`. The frontend loads a folder's children only when it's expanded.
+- `list_dir` returns one directory level using the `ignore` crate (respecting `.gitignore`, without `.git`): folders first, then case-insensitive names. The frontend loads a folder's children only when it's expanded. `create_file` never overwrites; `create_dir` creates parents; `rename_path` refuses to overwrite an existing destination; `delete_path` removes files or directories.
+
+### `terminal.rs`: integrated terminal & Claude CLI
+
+- `TerminalManager` manages interactive PTY sessions (`portable-pty`) with zero Tauri dependency. Supports default interactive shells (`pwsh`/`powershell`/`cmd` on Windows, `$SHELL` on Unix) and configurable agent CLIs (`agentCommand` in `settings.json`, defaulting to `claude` via `find_claude`).
+- Each session streams UTF-8-safe output chunks and exit notices via a callback (`TermEvent`), wired to Tauri's `"term-event"` event in `lib.rs`. Dropping a session kills its child process so no orphans remain.
+
+### `git.rs`: git status & diff engine
+
+- Shells out to `git` (with `CREATE_NO_WINDOW` on Windows) off the main thread, gracefully returning empty results outside git repos.
+- `repo_status` parses `git status --porcelain=v1 -b` for the current branch and modified/untracked file badges; `file_diff` parses `git diff HEAD --unified=0` hunk headers into 0-based `Added` / `Modified` / `Deleted` gutter markers; `diff_text` returns the full unified diff for review; `revert_file` runs `git checkout HEAD -- <file>`.
+
+### `lsp.rs`: lightweight LSP client
+
+- Pure Rust JSON-RPC 2.0 client over stdio (`Content-Length` framing) with zero Tauri dependency. Lazily discovers and starts `rust-analyzer` (Rust), `typescript-language-server --stdio` (TS/TSX/JS), or `pyright-langserver --stdio` (Python) if installed on `PATH`, degrading silently when absent.
+- Syncs open/edited documents (`didOpen`/`didChange`), emits `"lsp-diagnostics"` events from `publishDiagnostics`, and serves `textDocument/definition` (`F12`) and `textDocument/hover`.
 
 ### `editor.rs`: cursor and editing
 
-- `Editor` owns a `Buffer` and a single `Selection { anchor, head }` (char offsets). The cursor is `head`. When `anchor == head` there's no selection.
-- All edits go through `Editor`, so the selection is always inside the text. The buffer is exposed read-only (`buffer()`).
+- `Editor` owns a `Buffer`, a primary `Selection { anchor, head }`, and `extra: Vec<Selection>` for multi-cursor editing (char offsets, always sorted and non-overlapping). The cursor is `head`. When `anchor == head` there's no selection.
+- All edits go through `Editor`, so every selection stays inside the text. Multi-cursor inserts/deletes apply in one undo group. `type_char` handles auto-closing pairs, surround-selection, and skip-over while keeping `insert` literal for paste/IME. The buffer is exposed read-only (`buffer()`).
 - Each user action is one undo group. For example, typing over a selection is a delete plus an insert, undone together.
 - `goal_col` remembers the column for up/down. Any other motion or edit clears it.
 - Word motion: skip whitespace, then one run of word chars (`alnum` + `_`) or punctuation.
@@ -69,25 +88,31 @@ Each layer only calls the one below it. None of the core modules depend on Tauri
 
 `App` holds the open tabs (each a `Document` + optional `Syntax`, with an id that's unique for the app's lifetime), the active index, and the find query while the find bar is open. `ViewState.generation` is the active tab's id, so the frontend's line cache can't mix up two documents. `Action` is the JSON-tagged enum of user actions (`{"type": "move", "motion": "wordLeft", "extend": true}`), and `ViewState` is everything the frontend draws except the line text: cursor, tabs, find count, language.
 
-After every action, `Tab::sync` drains buffer changes into the syntax tree, so changes never pile up. `lines(start, end)` returns `{ text, spans }` for just those lines.
+After every action, `Tab::sync` drains buffer changes into the syntax tree, so changes never pile up. `lines(start, end)` returns `{ text, spans, matches }` for just those lines, projecting cached find matches onto the visible range.
 
-Commands (`state`, `lines`, `edit`, `new_tab`, `close_tab`, `switch_tab`, `open`, `save`, `save_as`, `list_dir`, `settings`, `open_settings`) lock the `Mutex<App>`, call one `App` method, and return a `ViewState`. File errors come back as strings. `App` itself has no Tauri types and is unit-tested.
+Commands (`state`, `startup_folder`, `lines`, `edit`, `copy`, `cut`, `new_tab`, `close_tab`, `switch_tab`, `open`, `save`, `save_as`, `sync_disk`, `reload_active`, `list_dir`, `settings`, `open_settings`, `search`, `create_file`, `create_dir`, `term_spawn`, `term_write`, `term_resize`, `term_close`, `claude_available`, `git_status`, `git_diff`) lock the `Mutex<App>` or `Mutex<TerminalManager>`, call one method, and return the result. File errors come back as strings. `App` and `TerminalManager` have no Tauri types and are unit-tested.
 
 ## Frontend (`src/`)
 
 Spec: [docs/m4-editor-ui.md](docs/m4-editor-ui.md).
 
-| File          | Job                                                                                                        | Tests                                     |
-| ------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `protocol.ts` | TS mirror of `Action`, `ViewState`, plus `Command` (save/open/...) and the `Backend` interface             | types only                                |
-| `viewport.ts` | pure layout math: visible range, gutter width, pixel ↔ (line, col), tabs → visual columns, selection spans | `viewport.test.ts`                        |
-| `keys.ts`     | keydown → `Action` or `Command`, Cmd on macOS / Ctrl elsewhere                                             | `keys.test.ts`                            |
-| `view.ts`     | `EditorView`: builds the DOM, renders `ViewState` (tabs, rows with token spans), forwards input            | `view.test.ts` (happy-dom + fake backend) |
-| `findbar.ts`  | find / replace bar; sends `setFind`/`findNext`/`replace…` actions, shows the count                         | `findbar.test.ts`                         |
-| `sidebar.ts`  | `FileTree`: lazy folder tree, opens files                                                                  | `sidebar.test.ts`                         |
-| `settings.ts` | applies settings as CSS custom properties and `data-theme`                                                 | `settings.test.ts`                        |
-| `main.ts`     | Tauri wiring: real backend, file dialogs, window title, close prompt, resize/font observers                | manual                                    |
-| `styles.css`  | design tokens (the only place values live) and layout                                                      | manual                                    |
+| File          | Job                                                                                                         | Tests                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `protocol.ts` | TS mirror of `Action`, `ViewState`, plus `Command` (save/open/...) and the `Backend` interface              | types only                                |
+| `viewport.ts` | pure layout math: visible range, gutter width, pixel ↔ (line, col), tabs → visual columns, selection spans  | `viewport.test.ts`                        |
+| `keys.ts`     | keydown → `Action` or `Command`, Cmd on macOS / Ctrl elsewhere                                              | `keys.test.ts`                            |
+| `view.ts`     | `EditorView`: builds the DOM, renders `ViewState` (tabs, rows with token spans), forwards input             | `view.test.ts` (happy-dom + fake backend) |
+| `findbar.ts`  | find / replace bar; sends `setFind`/`findNext`/`replace…` actions, shows the count                          | `findbar.test.ts`                         |
+| `sidebar.ts`  | `FileTree`: lazy folder tree, opens files                                                                   | `sidebar.test.ts`                         |
+| `palette.ts`  | project search palette, recent files, `:line[:col]` Go to Line, `@` Go to Symbol, and `>` command palette   | `palette.test.ts`                         |
+| `agentbar.ts` | `Ctrl/Cmd+K` 1-line inline agent prompt bar submitting `@file:lines` context to Claude                      | `agentbar.test.ts`                        |
+| `split.ts`    | `Ctrl/Cmd+\` side-by-side split pane displaying a second open tab with syntax highlighting                  | `split.test.ts`                           |
+| `terminal.ts` | bottom dock hosting interactive xterm.js terminal and Claude Code CLI tabs with clickable `file:line` links | `terminal.test.ts`                        |
+| `icons.ts`    | minimal 16×16 monochrome SVG line icons and file-type icon resolver                                         | `icons.test.ts`                           |
+| `session.ts`  | persists last project folder, sidebar width/visibility, and bottom panel height                             | `session.test.ts`                         |
+| `settings.ts` | applies settings as CSS custom properties and `data-theme`                                                  | `settings.test.ts`                        |
+| `main.ts`     | Tauri wiring: real backend, file dialogs, window title, close prompt, resize/font observers                 | manual                                    |
+| `styles.css`  | design tokens (the only place values live) and layout                                                       | manual                                    |
 
 - **Rust is the source of truth.** JS holds only view state: scroll position, metrics, and the rows currently on screen (cached by `generation:version`).
 - **One queue:** every backend call goes through `EditorView.apply`, so actions reach Rust in order even though `invoke` is async.
@@ -122,12 +147,8 @@ Each one is marked in the code with a `ponytail:` comment, so `grep -rn "ponytai
 - Tab always inserts spaces (`tabWidth` from settings), never a tab char (`keys.ts`).
 - Release installers are unsigned (`release.yml`).
 - Only closing the window prompts about unsaved changes; Cmd+Q on macOS doesn't (`main.ts`).
-- The file tree doesn't read .gitignore (`tree.rs`).
-- "Already open" compares paths as given, not canonicalized (`lib.rs`).
-- The find count rescans the whole file after each action while the find bar is open (`lib.rs`).
+- The file tree doesn't read .gitignore (`tree.rs`). Neither does project search, which skips a fixed list of folders (`search.rs`).
 - Markdown highlighting uses the block grammar only (`syntax.rs`).
-
-Not built yet: copy and cut (paste works, through the textarea), double-click to select a word, highlighting every match on screen.
 
 ## Cross-platform
 
